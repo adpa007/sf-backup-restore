@@ -115,38 +115,52 @@ public with sharing class SFBackupSetupController {
         }
 
         public void setCalloutUrl(String namedCredential, String externalCredential, String endpoint) {
-            ConnectApi.NamedCredential current = ConnectApi.NamedCredentials.getNamedCredential(namedCredential);
-            ConnectApi.NamedCredentialInput input = new ConnectApi.NamedCredentialInput();
-            input.developerName = namedCredential;
-            input.masterLabel = current.masterLabel;
-            input.type = ConnectApi.NamedCredentialType.SecuredEndpoint;
-            input.calloutUrl = endpoint;
-            ConnectApi.ExternalCredentialInput ext = new ConnectApi.ExternalCredentialInput();
-            ext.developerName = externalCredential;
-            input.externalCredentials = new List<ConnectApi.ExternalCredentialInput>{ ext };
-            ConnectApi.NamedCredentialCalloutOptionsInput options = new ConnectApi.NamedCredentialCalloutOptionsInput();
-            options.allowMergeFieldsInBody = false;
-            options.allowMergeFieldsInHeader = false;
-            options.generateAuthorizationHeader = false;
-            input.calloutOptions = options;
-            ConnectApi.NamedCredentials.updateNamedCredential(namedCredential, input);
+            String label = ConnectApi.NamedCredentials.getNamedCredential(namedCredential).masterLabel;
+            ConnectApi.NamedCredentials.updateNamedCredential(
+                namedCredential, namedCredentialInput(namedCredential, label, externalCredential, endpoint));
         }
 
         public void setKey(String externalCredential, String principal, String key) {
-            ConnectApi.CredentialInput input = new ConnectApi.CredentialInput();
-            input.externalCredential = externalCredential;
-            input.principalName = principal;
-            input.principalType = ConnectApi.CredentialPrincipalType.NamedPrincipal;
-            input.authenticationProtocol = ConnectApi.CredentialAuthenticationProtocol.Custom;
-            ConnectApi.CredentialValueInput value = new ConnectApi.CredentialValueInput();
-            value.value = key;
-            value.encrypted = true;
-            input.credentials = new Map<String, ConnectApi.CredentialValueInput>{ 'Key' => value };
+            ConnectApi.CredentialInput input = credentialInput(externalCredential, principal, key);
             try {
                 ConnectApi.NamedCredentials.updateCredential(input);
             } catch (Exception notYetSet) {
                 ConnectApi.NamedCredentials.createCredential(input);
             }
         }
+    }
+
+    @TestVisible
+    private static ConnectApi.NamedCredentialInput namedCredentialInput(
+        String namedCredential, String label, String externalCredential, String endpoint
+    ) {
+        ConnectApi.NamedCredentialInput input = new ConnectApi.NamedCredentialInput();
+        input.developerName = namedCredential;
+        input.masterLabel = label;
+        input.type = ConnectApi.NamedCredentialType.SecuredEndpoint;
+        input.calloutUrl = endpoint;
+        ConnectApi.ExternalCredentialInput ext = new ConnectApi.ExternalCredentialInput();
+        ext.developerName = externalCredential;
+        input.externalCredentials = new List<ConnectApi.ExternalCredentialInput>{ ext };
+        ConnectApi.NamedCredentialCalloutOptionsInput options = new ConnectApi.NamedCredentialCalloutOptionsInput();
+        options.allowMergeFieldsInBody = false;
+        options.allowMergeFieldsInHeader = false;
+        options.generateAuthorizationHeader = false;
+        input.calloutOptions = options;
+        return input;
+    }
+
+    @TestVisible
+    private static ConnectApi.CredentialInput credentialInput(String externalCredential, String principal, String key) {
+        ConnectApi.CredentialInput input = new ConnectApi.CredentialInput();
+        input.externalCredential = externalCredential;
+        input.principalName = principal;
+        input.principalType = ConnectApi.CredentialPrincipalType.NamedPrincipal;
+        input.authenticationProtocol = ConnectApi.CredentialAuthenticationProtocol.Custom;
+        ConnectApi.CredentialValueInput value = new ConnectApi.CredentialValueInput();
+        value.value = key;
+        value.encrypted = true;
+        input.credentials = new Map<String, ConnectApi.CredentialValueInput>{ 'Key' => value };
+        return input;
     }
 }

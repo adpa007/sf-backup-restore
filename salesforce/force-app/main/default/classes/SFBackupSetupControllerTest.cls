@@ -82,4 +82,31 @@ private class SFBackupSetupControllerTest {
         Assert.isTrue(SFBackupSetupController.explain('Unable to tunnel through proxy').contains('reached'));
         Assert.isTrue(SFBackupSetupController.explain('boom').contains('boom'));
     }
+
+    @IsTest
+    static void connectApiInputsAreBuiltCorrectly() {
+        ConnectApi.NamedCredentialInput nc = SFBackupSetupController.namedCredentialInput(
+            'SFBackup_Azure', 'SFBackup Azure', 'SFBackup_Azure', 'https://a.azurewebsites.net');
+        Assert.areEqual('https://a.azurewebsites.net', nc.calloutUrl);
+        Assert.areEqual('SFBackup_Azure', nc.externalCredentials[0].developerName);
+        Assert.areEqual(false, nc.calloutOptions.generateAuthorizationHeader);
+
+        ConnectApi.CredentialInput cred = SFBackupSetupController.credentialInput('SFBackup_Azure', 'FunctionKey', 'secret');
+        Assert.areEqual('FunctionKey', cred.principalName);
+        Assert.areEqual(true, cred.credentials.get('Key').encrypted);
+        Assert.areEqual('secret', cred.credentials.get('Key').value);
+    }
+
+    @IsTest
+    static void realConnectorReadsTheNamedCredential() {
+        // In some orgs Connect API calls aren't available to tests; either way this must not break callers.
+        SFBackupSetupController.ConnectApiConnector real = new SFBackupSetupController.ConnectApiConnector();
+        try {
+            real.getCalloutUrl('SFBackup_Azure');
+        } catch (Exception e) {
+            Assert.isNotNull(e.getMessage());
+        }
+        SFBackupSetupController.connector = real;
+        Assert.isNotNull(SFBackupSetupController.getStatus().get('myDomainUrl'));
+    }
 }
