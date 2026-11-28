@@ -93,6 +93,15 @@ class Ctx:
     def task_any(self, tasks):
         return ("any", tasks, None)
 
+    def task_all(self, tasks):
+        return AllTask(tasks)
+
+
+class AllTask:
+    def __init__(self, tasks):
+        self.tasks = tasks
+        self.is_completed = all(t.is_completed for t in tasks)
+
 
 def drive(gen, ctx, plan):
     value = None
@@ -102,17 +111,21 @@ def drive(gen, ctx, plan):
             step = gen.send(value)
         except StopIteration as stop:
             return stop.value
+        if isinstance(step, AllTask):  # waiting for a wave after a cancel
+            step = ("any", [step], None)
         kind, a, b = step
         if kind == "any":
-            running = [t for t in a if not t.is_completed]
+            wave = next(t for t in a if isinstance(t, AllTask))
+            running = [t for t in wave.tasks if not t.is_completed]
             ctx.max_parallel = max(ctx.max_parallel, len(running))
-            t = running[0]
-            t.is_completed = True
-            t.result = {"object": t.payload["object"], "status": "ok", "records": 1}
-            finished += 1
+            for t in running:
+                t.is_completed = True
+                t.result = {"object": t.payload["object"], "status": "ok", "records": 1}
+                finished += 1
+            wave.is_completed = True
             if ctx.cancel_after and finished >= ctx.cancel_after:
                 ctx.cancel.is_completed = True
-            value = t
+            value = wave
         else:
             ctx.calls.append((a, b))
             if a == "a_plan_backup":
@@ -129,7 +142,7 @@ def make_plan(n, par):
             "objects": [{"name": f"O{i}", "since": None} for i in range(n)]}
 
 
-def test_runner_keeps_parallel_slots_full_and_reports_progress():
+def test_runner_runs_waves_of_parallel_and_reports_progress():
     ctx = Ctx({"type": "FULL"}, None)
     summary = drive(fa.backup_flow(ctx), ctx, make_plan(60, 5))
     assert summary == {"status": "Completed", "objects": 60}

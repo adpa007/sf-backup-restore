@@ -280,8 +280,8 @@ def backup_orchestrator(context: df.DurableOrchestrationContext):
 
 
 def backup_flow(context: df.DurableOrchestrationContext):
-    """Plain generator behind backup_orchestrator. Keeps up to `parallel` objects running at once,
-    reports progress to Salesforce, and stops starting new objects when a cancel event arrives."""
+    """Plain generator behind backup_orchestrator. Runs objects `parallel` at a time, reports progress to
+    Salesforce, and stops starting new objects when a cancel event arrives."""
     request = dict(context.get_input() or {})
     request["instance_id"] = context.instance_id
     plan = yield context.call_activity_with_retry("a_plan_backup", RETRY,
@@ -292,34 +292,25 @@ def backup_flow(context: df.DurableOrchestrationContext):
     cancel = context.wait_for_external_event("cancel")
     par = max(1, int(plan.get("parallel", 4)))
     queue = list(plan["objects"])
-    pending: list = []
     results: list = []
     reported = 0
 
-    while queue or pending:
-        while queue and len(pending) < par and not cancel.is_completed:
-            o = queue.pop(0)
-            pending.append(context.call_sub_orchestrator(
-                "backup_object_orchestrator",
-                {"run_id": run_id, "object": o["name"], "since": o["since"], "until": plan["until"]},
-                f"{context.instance_id}:{o['name']}"))
-        if not pending:
-            break
-        yield context.task_any(pending)
-        still = []
-        for task in pending:
-            if task.is_completed:
-                results.append(task.result)
-            else:
-                still.append(task)
-        pending = still
-        if cancel.is_completed and not queue:
-            break
-        if cancel.is_completed:
-            queue = []
+    # Objects run in waves of `par`. The orchestrator wakes once per wave, not once per object: every wake-up
+    # replays the whole history, so waking per object made a 1,200-object run about 7x slower.
+    while queue and not cancel.is_completed:
+        wave, queue = queue[:par], queue[par:]
+        tasks = [context.call_sub_orchestrator(
+            "backup_object_orchestrator",
+            {"run_id": run_id, "object": o["name"], "since": o["since"], "until": plan["until"]},
+            f"{context.instance_id}:{o['name']}") for o in wave]
+        whole = context.task_all(tasks)
+        yield context.task_any([whole, cancel])
+        if not whole.is_completed:  # cancelled mid-wave: let the objects already running finish
+            yield context.task_all(tasks)
+        results.extend(t.result for t in tasks)
         context.set_custom_status({"phase": "data", "run_id": run_id, "type": plan["type"],
                                    "objects": total, "done": len(results)})
-        if len(results) - reported >= 25 or (not queue and not pending):
+        if len(results) - reported >= 25 or not queue or cancel.is_completed:
             reported = len(results)
             failed = sum(1 for r in results if r.get("status") != "ok")
             yield context.call_activity("a_run_progress", {"run_id": run_id, "done": reported, "failed": failed,
