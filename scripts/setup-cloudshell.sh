@@ -15,6 +15,9 @@ mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
 step() { printf '\n\033[1;36m== %s\033[0m\n' "$*"; }
 
 command -v jq >/dev/null || { echo "jq is required"; exit 1; }
+# Cloud Shell can't write to the system npm folder, so global installs go to the home folder.
+export PATH="$HOME/.npm-global/bin:$PATH"
+npm config set prefix "$HOME/.npm-global"
 command -v sf >/dev/null || { step "Installing the Salesforce CLI"; npm install --global @salesforce/cli >/dev/null; }
 
 step "1/9 Salesforce org"
