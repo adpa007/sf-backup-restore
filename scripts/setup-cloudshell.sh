@@ -105,6 +105,7 @@ az functionapp restart -g "$RG" -n "$APP" -o none
 
 fi
 
+if [[ "${RESUME_AT_WIRE:-}" != "1" ]]; then
 step "7/9 Salesforce package"
 rm -rf "$WORK" && WORK=$(mktemp -d)
 cp -r salesforce/force-app salesforce/sfdx-project.json "$WORK/"
@@ -115,6 +116,7 @@ sed -i "s|https://REPLACE-WITH-FUNCTION-APP-HOST.azurewebsites.net|https://$HOST
   --test-level RunSpecifiedTests --tests SFBackupConsoleControllerTest --tests SFBackupRestResourceTest)
 sf org assign permset -n SFBackup_Admin -n SFBackup_Integration -o "$SF_ALIAS" >/dev/null 2>&1 || true
 echo "Package deployed; permission sets assigned to $SF_USERNAME."
+fi
 
 step "8/9 Wire Salesforce to Azure"
 # Pre-authorize the connected app for the integration permission set.
@@ -126,9 +128,18 @@ FKEY=$(az functionapp keys list -g "$RG" -n "$APP" --query functionKeys.default 
 BODY=$(mktemp)
 jq -n --arg k "$FKEY" '{externalCredential:"SFBackup_Azure", principalName:"FunctionKey", principalType:"NamedPrincipal",
   credentials:{Key:{value:$k, encrypted:true}}}' > "$BODY"
-API=$(jq -r .result.apiVersion <<<"$ORG_JSON")
-sf api request rest "/services/data/v${API:-64.0}/named-credentials/credential" --method POST --body "$BODY" -o "$SF_ALIAS" >/dev/null 2>&1 \
-  || sf api request rest "/services/data/v${API:-64.0}/named-credentials/credential" --method PUT --body "$BODY" -o "$SF_ALIAS" >/dev/null
+API=$(jq -r '.result.apiVersion // "64.0"' <<<"$ORG_JSON")
+TOKEN=$(sf org display -o "$SF_ALIAS" --json | jq -r .result.accessToken)
+CRED_URL="$INSTANCE_URL/services/data/v$API/named-credentials/credential"
+code=$(curl -s -o /tmp/cred.out -w '%{http_code}' -X POST "$CRED_URL" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" --data @"$BODY")
+if [[ "$code" != 2* ]]; then  # already set once: update it instead
+  code=$(curl -s -o /tmp/cred.out -w '%{http_code}' -X PUT "$CRED_URL" -H "Authorization: Bearer $TOKEN" \
+    -H "Content-Type: application/json" --data @"$BODY")
+fi
+unset TOKEN
+if [[ "$code" != 2* ]]; then echo "Could not set the external credential (HTTP $code): $(cat /tmp/cred.out)"; exit 1; fi
+rm -f /tmp/cred.out
 rm -f "$BODY"; unset FKEY
 echo "Function key stored in the SFBackup_Azure external credential."
 
