@@ -190,6 +190,12 @@ def backup_orchestrator(context: df.DurableOrchestrationContext):
 
 @app.orchestration_trigger(context_name="context")
 def backup_object_orchestrator(context: df.DurableOrchestrationContext):
+    result = yield from backup_object_flow(context)
+    return result
+
+
+def backup_object_flow(context: df.DurableOrchestrationContext):
+    """Plain generator behind backup_object_orchestrator (kept separate so tests can drive it)."""
     inp = context.get_input()
     try:
         result = yield from _backup_object_steps(context, inp)

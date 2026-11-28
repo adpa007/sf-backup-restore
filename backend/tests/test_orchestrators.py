@@ -60,7 +60,7 @@ def test_object_backup_pages_until_done_and_passes_dicts_to_activities():
         "a_check_query": lambda p: next(states),
         "a_copy_page": lambda p: next(pages),
     })
-    result = run(fa.backup_object_orchestrator, ctx)
+    result = run(fa.backup_object_flow, ctx)
     assert result == {"object": "Account", "status": "ok", "records": 3, "parts": 2}
     check_payloads = [p for n, p in ctx.calls if n == "a_check_query"]
     assert all(p == {"job_id": "750X"} for p in check_payloads)
@@ -73,7 +73,7 @@ def test_object_failure_is_reported_not_raised():
         raise RuntimeError("Bulk API unavailable")
 
     ctx = FakeContext(obj_input(), {"a_start_query": lambda p: {"job_id": "750X"}, "a_check_query": boom})
-    result = run(fa.backup_object_orchestrator, ctx)
+    result = run(fa.backup_object_flow, ctx)
     assert result["status"] == "failed" and "Bulk API unavailable" in result["error"]
 
 
