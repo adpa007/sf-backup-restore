@@ -129,7 +129,7 @@ BODY=$(mktemp)
 jq -n --arg k "$FKEY" '{externalCredential:"SFBackup_Azure", principalName:"FunctionKey", principalType:"NamedPrincipal",
   credentials:{Key:{value:$k, encrypted:true}}}' > "$BODY"
 API=$(jq -r '.result.apiVersion // "64.0"' <<<"$ORG_JSON")
-TOKEN=$(sf org display -o "$SF_ALIAS" --json | jq -r .result.accessToken)
+TOKEN=$(sf org display -o "$SF_ALIAS" --verbose --json | jq -r .result.accessToken)
 CRED_URL="$INSTANCE_URL/services/data/v$API/named-credentials/credential"
 code=$(curl -s -o /tmp/cred.out -w '%{http_code}' -X POST "$CRED_URL" -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" --data @"$BODY")
