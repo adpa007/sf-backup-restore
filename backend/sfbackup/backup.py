@@ -330,6 +330,30 @@ def finalize_backup(svc: Services, plan: dict, object_results: list[dict], file_
             "records": sum(r.get("records", 0) for r in ok), "retention_removed": removed}
 
 
+def mark_abandoned(svc: Services, run_id: str, now: datetime, reason: str) -> None:
+    """A run left as Running whose orchestration is gone (crash, redeploy, superseded) is closed as Failed."""
+    svc.store.upsert("runs", "run", run_id, {"status": "Failed", "finished": fmt_soql_dt(now), "message": reason})
+    sfstatus.upsert_run(svc.sf, run_id, {"Status__c": "Failed", "Finished__c": fmt_soql_dt(now), "Message__c": reason})
+
+
+def sync_runs_to_salesforce(svc: Services) -> int:
+    """Copy every run in Azure to Backup_Run__c (used once after upgrading, and safe to repeat)."""
+    n = 0
+    for r in list_runs(svc, statuses=None):
+        fields = {
+            "Type__c": (r.get("type") or "").title() or None, "Status__c": r.get("status"),
+            "Started__c": r.get("started") or fmt_soql_dt(parse_run_id(r["RowKey"])), "Finished__c": r.get("finished"),
+            "Objects_Total__c": r.get("object_count"), "Records__c": r.get("records", 0),
+            "Objects_Done__c": (r.get("objects_ok") or 0) + (r.get("objects_failed") or 0) or None,
+            "Objects_Failed__c": r.get("objects_failed"), "Files_Copied__c": r.get("files_copied"),
+            "Files_Failed__c": r.get("files_failed"), "Instance_Id__c": r.get("instance_id"),
+            "Triggered_By__c": r.get("trigger"), "Message__c": r.get("message"),
+        }
+        sfstatus.upsert_run(svc.sf, r["RowKey"], {k: v for k, v in fields.items() if v is not None})
+        n += 1
+    return n
+
+
 def apply_retention(svc: Services, now: datetime, retention_days: int | None = None) -> list[str]:
     """Delete runs older than the retention window, keeping the full backup the oldest kept run builds on."""
     retention_days = retention_days or svc.settings.retention_days

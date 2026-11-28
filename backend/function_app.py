@@ -48,6 +48,28 @@ DEFAULT_POLICY = {"Schedule_Type__c": "Daily", "Schedule_Hour__c": 2, "Schedule_
                   "Time_Zone__c": "Asia/Kolkata"}
 
 
+ENDED = {"Completed", "Failed", "Terminated", "Canceled"}
+
+
+async def _reconcile_runs(svc, client, runs: list[dict]) -> list[dict]:
+    """Close runs still marked Running whose orchestration has ended or that a newer run has overtaken."""
+    latest = runs[-1]["RowKey"] if runs else None
+    for r in runs:
+        if r.get("status") != "Running":
+            continue
+        iid = r.get("instance_id")
+        if iid:
+            st = await client.get_status(iid)
+            rs = getattr(getattr(st, "runtime_status", None), "name", None) if st else None
+            gone = rs is None or rs in ENDED
+        else:
+            gone = r["RowKey"] != latest
+        if gone:
+            backup.mark_abandoned(svc, r["RowKey"], _now(), "The backup stopped before finishing (the Azure job ended).")
+            r["status"] = "Failed"
+    return runs
+
+
 def _last_started(svc) -> datetime | None:
     runs = backup.list_runs(svc, statuses=None)
     if not runs:
@@ -62,6 +84,7 @@ async def scheduled_backup(timer: func.TimerRequest, client: df.DurableOrchestra
     svc = get_services()
     policy = load_policy(svc.sf) or DEFAULT_POLICY
     now = _now()
+    await _reconcile_runs(svc, client, backup.list_runs(svc, statuses=None))
     if not schedule.is_due(policy, now, _last_started(svc)):
         return
     slot = schedule.current_slot(policy, now)
@@ -119,7 +142,7 @@ async def status(req: func.HttpRequest, client: df.DurableOrchestrationClient) -
     policy = load_policy(svc.sf)
     effective = policy or DEFAULT_POLICY
     nxt = schedule.next_slot(effective, _now())
-    runs = backup.list_runs(svc, statuses=None)
+    runs = await _reconcile_runs(svc, client, backup.list_runs(svc, statuses=None))
     running = next((r for r in reversed(runs) if r.get("status") == "Running"), None)
     finished = next((r for r in reversed(runs) if r.get("status") != "Running"), None)
     return _json({
@@ -154,6 +177,12 @@ def objects(req: func.HttpRequest) -> func.HttpResponse:
                      "defaultIncluded": svc.settings.__class__().is_object_selected(name),
                      "lastRecords": info.get("records"), "lastStatus": info.get("status")})
     return _json(rows)
+
+
+@app.route(route="runs/sync", methods=["POST"])
+def sync_runs(req: func.HttpRequest) -> func.HttpResponse:
+    """Copy run history from Azure into Salesforce (after upgrading from a version without run tracking)."""
+    return _json({"synced": backup.sync_runs_to_salesforce(get_services())})
 
 
 @app.route(route="runs/{run_id}/objects", methods=["GET"])
