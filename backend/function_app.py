@@ -49,6 +49,7 @@ DEFAULT_POLICY = {"Schedule_Type__c": "Daily", "Schedule_Hour__c": 2, "Schedule_
 
 
 ENDED = {"Completed", "Failed", "Terminated", "Canceled"}
+PROGRESS_SECONDS = 60
 
 
 async def _reconcile_runs(svc, client, runs: list[dict]) -> list[dict]:
@@ -280,8 +281,8 @@ def backup_orchestrator(context: df.DurableOrchestrationContext):
 
 
 def backup_flow(context: df.DurableOrchestrationContext):
-    """Plain generator behind backup_orchestrator. Runs objects `parallel` at a time, reports progress to
-    Salesforce, and stops starting new objects when a cancel event arrives."""
+    """Plain generator behind backup_orchestrator. Runs objects in `parallel` lanes, reports progress to
+    Salesforce every minute, and stops starting new objects when a cancel event arrives."""
     request = dict(context.get_input() or {})
     request["instance_id"] = context.instance_id
     plan = yield context.call_activity_with_retry("a_plan_backup", RETRY,
@@ -291,33 +292,38 @@ def backup_flow(context: df.DurableOrchestrationContext):
     context.set_custom_status({"phase": "data", "run_id": run_id, "type": plan["type"], "objects": total, "done": 0})
     cancel = context.wait_for_external_event("cancel")
     par = max(1, int(plan.get("parallel", 4)))
-    queue = list(plan["objects"])
-    results: list = []
-    reported = 0
+    objects = list(plan["objects"])
 
-    # Objects run in waves of `par`. The orchestrator wakes once per wave, not once per object: every wake-up
-    # replays the whole history, so waking per object made a 1,200-object run about 7x slower.
-    while queue and not cancel.is_completed:
-        wave, queue = queue[:par], queue[par:]
-        tasks = [context.call_sub_orchestrator(
-            "backup_object_orchestrator",
-            {"run_id": run_id, "object": o["name"], "since": o["since"], "until": plan["until"]},
-            f"{context.instance_id}:{o['name']}") for o in wave]
-        whole = context.task_all(tasks)
-        yield context.task_any([whole, cancel])
-        if not whole.is_completed:  # cancelled mid-wave: let the objects already running finish
-            yield context.task_all(tasks)
-        results.extend(t.result for t in tasks)
-        context.set_custom_status({"phase": "data", "run_id": run_id, "type": plan["type"],
-                                   "objects": total, "done": len(results)})
-        if len(results) - reported >= 25 or not queue or cancel.is_completed:
-            reported = len(results)
-            failed = sum(1 for r in results if r.get("status") != "ok")
-            yield context.call_activity("a_run_progress", {"run_id": run_id, "done": reported, "failed": failed,
-                                                           "phase": f"Backed up {reported} of {total} objects"})
+    # `par` independent lanes, each working through its share of objects back to back, so a slow object only
+    # holds up its own lane. The run orchestrator wakes only for a lane finishing, a cancel or the progress tick:
+    # waking per object (every wake-up replays the history) made a 1,208-object run several times slower.
+    lanes = [context.call_sub_orchestrator(
+        "backup_lane_orchestrator",
+        {"run_id": run_id, "until": plan["until"], "objects": objects[i::par]},
+        f"{context.instance_id}:lane{i}") for i in range(min(par, len(objects)))]
+    whole = context.task_all(lanes)
+    cancelled_flag = False
+    while not whole.is_completed:
+        tick = context.create_timer(context.current_utc_datetime + timedelta(seconds=PROGRESS_SECONDS))
+        waits = [whole, tick] if (cancel.is_completed or cancelled_flag) else [whole, cancel, tick]
+        yield context.task_any(waits)
+        if cancel.is_completed and not cancelled_flag:
+            cancelled_flag = True  # lanes check this flag before starting each object
+            yield context.call_activity("a_flag_cancel", {"run_id": run_id})
+        if not tick.is_completed:
+            tick.cancel()
+        if not whole.is_completed:
+            progress = yield context.call_activity("a_run_progress", {"run_id": run_id, "count": True,
+                                                                       "total": total})
+            context.set_custom_status({"phase": "data", "run_id": run_id, "type": plan["type"],
+                                       "objects": total, "done": progress.get("done", 0)})
+    results = [r for lane in whole.result for r in lane]
+    failed = sum(1 for r in results if r.get("status") != "ok")
+    yield context.call_activity("a_run_progress", {"run_id": run_id, "done": len(results), "failed": failed,
+                                                   "phase": f"Backed up {len(results)} of {total} objects"})
 
     file_result = None
-    if cancel.is_completed:
+    if cancel.is_completed or cancelled_flag:
         plan["cancelled"] = True
     elif plan["files"]:
         context.set_custom_status({"phase": "files", "run_id": run_id})
@@ -333,6 +339,28 @@ def backup_flow(context: df.DurableOrchestrationContext):
         "plan": plan, "results": results, "files": file_result, "now": context.current_utc_datetime.isoformat()})
     context.set_custom_status({"phase": "done", **summary})
     return summary
+
+
+@app.orchestration_trigger(context_name="context")
+def backup_lane_orchestrator(context: df.DurableOrchestrationContext):
+    result = yield from backup_lane_flow(context)
+    return result
+
+
+def backup_lane_flow(context: df.DurableOrchestrationContext):
+    """One lane: back up its objects one after another; stop early if the run was cancelled."""
+    inp = context.get_input()
+    results = []
+    for o in inp["objects"]:
+        flag = yield context.call_activity("a_is_cancelled", {"run_id": inp["run_id"]})
+        if flag.get("cancelled"):
+            break
+        r = yield context.call_sub_orchestrator(
+            "backup_object_orchestrator",
+            {"run_id": inp["run_id"], "object": o["name"], "since": o["since"], "until": inp["until"]},
+            f"{context.instance_id}:{o['name']}")
+        results.append(r)
+    return results
 
 
 @app.orchestration_trigger(context_name="context")
@@ -482,8 +510,25 @@ def a_object_result(payload) -> dict:
 @app.activity_trigger(input_name="payload")
 def a_run_progress(payload) -> dict:
     p = _in(payload)
-    backup.report_progress(get_services(), p["run_id"], p["done"], p["failed"], p["phase"])
+    svc = get_services()
+    if p.get("count"):  # periodic tick: count finished objects from the live table
+        done, failed = backup.count_finished(svc, p["run_id"])
+        backup.report_progress(svc, p["run_id"], done, failed, f"Backed up {done} of {p['total']} objects")
+        return {"done": done, "failed": failed}
+    backup.report_progress(svc, p["run_id"], p["done"], p["failed"], p["phase"])
     return {"ok": True}
+
+
+@app.activity_trigger(input_name="payload")
+def a_flag_cancel(payload) -> dict:
+    get_services().store.upsert("runs", "run", _in(payload)["run_id"], {"cancel_requested": True})
+    return {"ok": True}
+
+
+@app.activity_trigger(input_name="payload")
+def a_is_cancelled(payload) -> dict:
+    run = get_services().store.get("runs", "run", _in(payload)["run_id"]) or {}
+    return {"cancelled": bool(run.get("cancel_requested"))}
 
 
 @app.activity_trigger(input_name="payload")

@@ -157,6 +157,11 @@ def record_object_result(svc: Services, run_id: str, result: dict) -> None:
     })
 
 
+def count_finished(svc: Services, run_id: str) -> tuple[int, int]:
+    rows = list(svc.store.query("runobjects", run_id))
+    return len(rows), sum(1 for r in rows if r.get("status") != "ok")
+
+
 def report_progress(svc: Services, run_id: str, done: int, failed: int, phase: str) -> None:
     sfstatus.upsert_run(svc.sf, run_id, {"Objects_Done__c": done, "Objects_Failed__c": failed,
                                          "Message__c": phase})
