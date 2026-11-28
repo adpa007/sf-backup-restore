@@ -144,7 +144,7 @@ public with sharing class SFBackupSetupController {
         input.externalCredentials = new List<ConnectApi.ExternalCredentialInput>{ ext };
         ConnectApi.NamedCredentialCalloutOptionsInput options = new ConnectApi.NamedCredentialCalloutOptionsInput();
         options.allowMergeFieldsInBody = false;
-        options.allowMergeFieldsInHeader = false;
+        options.allowMergeFieldsInHeader = true; // the external credential header {!$Credential.SFBackup_Azure.Key} is a formula
         options.generateAuthorizationHeader = false;
         input.calloutOptions = options;
         return input;
