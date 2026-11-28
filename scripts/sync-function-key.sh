@@ -13,8 +13,14 @@ BODY=$(mktemp); chmod 600 "$BODY"
 jq -n --arg k "$(az functionapp keys list -g "$RG" -n "$APP" --query functionKeys.default -o tsv)" \
   '{externalCredential:"SFBackup_Azure", principalName:"FunctionKey", principalType:"NamedPrincipal",
     credentials:{Key:{value:$k, encrypted:true}}}' > "$BODY"
-set_cred() { sf api request rest "$CRED_PATH" -X "$1" -b "$(cat "$BODY")" -H "Content-Type: application/json" -o "$SF_ALIAS" 2>&1; }
-RESULT=$(set_cred PUT || true)
+set_cred() { sf api request rest "$CRED_PATH" -X "$1" -b "$(cat "$BODY")" -H "Content-Type: application/json" -o "$SF_ALIAS" 2>/dev/null; }
+if [ "${RECREATE:-0}" = 1 ]; then  # start clean: delete the stored key, then create it again
+  sf api request rest "$CRED_PATH?externalCredential=SFBackup_Azure&principalName=FunctionKey&principalType=NamedPrincipal" \
+    -X DELETE -o "$SF_ALIAS" >/dev/null 2>&1 || true
+  RESULT=$(set_cred POST || true)
+else
+  RESULT=$(set_cred PUT || true)
+fi
 if grep -q '"errorCode"' <<<"$RESULT"; then RESULT=$(set_cred POST || true); fi
 rm -f "$BODY"
 if grep -q '"errorCode"' <<<"$RESULT"; then
