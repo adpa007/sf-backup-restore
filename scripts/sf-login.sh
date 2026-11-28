@@ -6,7 +6,7 @@ set -euo pipefail
 LOGIN_URL=${1:-https://test.salesforce.com}
 ALIAS=${2:-sfbackup-sandbox}
 REDIRECT="http://localhost:1717/OauthRedirect"
-VERIFIER=$(openssl rand -base64 96 | tr -d '\n=+/' | cut -c1-64)
+VERIFIER=${SF_PKCE_VERIFIER:-$(openssl rand -base64 96 | tr -d '\n=+/' | cut -c1-64)}
 CHALLENGE=$(printf %s "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 | tr '+/' '-_' | tr -d '=\n')
 AUTH_URL="$LOGIN_URL/services/oauth2/authorize?response_type=code&client_id=PlatformCLI&redirect_uri=$(python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=""))' "$REDIRECT")&code_challenge=$CHALLENGE&code_challenge_method=S256&scope=refresh_token%20api%20web"
 
