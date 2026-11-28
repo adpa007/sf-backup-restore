@@ -131,7 +131,7 @@ jq -n --arg k "$FKEY" '{externalCredential:"SFBackup_Azure", principalName:"Func
 API=$(jq -r '.result.apiVersion // "64.0"' <<<"$ORG_JSON")
 CRED_PATH="/services/data/v$API/named-credentials/credential"
 set_cred() {  # $1 = POST (create) or PUT (update); prints nothing secret
-  sf api request rest "$CRED_PATH" -X "$1" -b "$BODY" -H "Content-Type: application/json" -o "$SF_ALIAS" 2>/dev/null
+  sf api request rest "$CRED_PATH" -X "$1" -b "$(cat "$BODY")" -H "Content-Type: application/json" -o "$SF_ALIAS" 2>/dev/null
 }
 RESULT=$(set_cred POST || true)
 if grep -q '"errorCode"' <<<"$RESULT"; then RESULT=$(set_cred PUT || true); fi
