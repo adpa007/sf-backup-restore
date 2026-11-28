@@ -24,7 +24,13 @@ RETRY = df.RetryOptions(first_retry_interval_in_milliseconds=10_000, max_number_
 
 
 def _in(payload):
-    return json.loads(payload) if isinstance(payload, str) else payload
+    """Activity inputs normally arrive already decoded; tolerate JSON text and plain strings too."""
+    if isinstance(payload, str):
+        try:
+            return json.loads(payload)
+        except ValueError:
+            return payload
+    return payload
 
 
 def _json(body, status: int = 200) -> func.HttpResponse:
@@ -185,6 +191,14 @@ def backup_orchestrator(context: df.DurableOrchestrationContext):
 @app.orchestration_trigger(context_name="context")
 def backup_object_orchestrator(context: df.DurableOrchestrationContext):
     inp = context.get_input()
+    try:
+        result = yield from _backup_object_steps(context, inp)
+        return result
+    except Exception as exc:  # one object failing must never stop the whole backup
+        return {"object": inp["object"], "status": "failed", "error": str(exc)[:1000]}
+
+
+def _backup_object_steps(context: df.DurableOrchestrationContext, inp: dict):
     started = yield context.call_activity_with_retry("a_start_query", RETRY, inp)
     if started.get("error"):
         return {"object": inp["object"], "status": "failed", "error": started["error"]}
@@ -192,7 +206,7 @@ def backup_object_orchestrator(context: df.DurableOrchestrationContext):
 
     delay = 5
     while True:
-        state = yield context.call_activity_with_retry("a_check_query", RETRY, job_id)
+        state = yield context.call_activity_with_retry("a_check_query", RETRY, {"job_id": job_id})
         if state["state"] == "JobComplete":
             break
         if state["state"] in ("Failed", "Aborted"):
@@ -313,7 +327,8 @@ def a_start_query(payload) -> dict:
 
 @app.activity_trigger(input_name="payload")
 def a_check_query(payload) -> dict:
-    return backup.check_query(get_services(), _in(payload))
+    p = _in(payload)
+    return backup.check_query(get_services(), p["job_id"] if isinstance(p, dict) else p)
 
 
 @app.activity_trigger(input_name="payload")
