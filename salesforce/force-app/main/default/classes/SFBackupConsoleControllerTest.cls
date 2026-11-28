@@ -50,102 +50,118 @@ private class SFBackupConsoleControllerTest {
 
     @IsTest
     static void startPreviewSendsTheJobId() {
-        ServiceMock mock = new ServiceMock();
-        Test.setMock(HttpCalloutMock.class, mock);
-        Id jobId = SFBackupConsoleController.createRestoreJob(request());
-        Test.startTest();
-        Restore_Job__c job = SFBackupConsoleController.startPreview(jobId);
-        Test.stopTest();
-        Assert.areEqual('preview-123', job.Preview_Instance_Id__c);
-        Assert.areEqual('Previewing', job.Status__c);
-        Assert.isTrue(mock.calls[0].startsWith('POST callout:SFBackup_Azure/api/previews'));
+        System.runAs(SFBackupTestUtil.adminUser()) {
+            ServiceMock mock = new ServiceMock();
+            Test.setMock(HttpCalloutMock.class, mock);
+            Id jobId = SFBackupConsoleController.createRestoreJob(request());
+            Test.startTest();
+            Restore_Job__c job = SFBackupConsoleController.startPreview(jobId);
+            Test.stopTest();
+            Assert.areEqual('preview-123', job.Preview_Instance_Id__c);
+            Assert.areEqual('Previewing', job.Status__c);
+            Assert.isTrue(mock.calls[0].startsWith('POST callout:SFBackup_Azure/api/previews'));
+        }
     }
 
     @IsTest
     static void getPreviewPassesFilters() {
-        ServiceMock mock = new ServiceMock();
-        Test.setMock(HttpCalloutMock.class, mock);
-        Restore_Job__c job = insertJob('Ready', 'preview-123', null);
-        Test.startTest();
-        Object page = SFBackupConsoleController.getPreview(job.Id, 2, 'missing', 'Account');
-        Test.stopTest();
-        Assert.isNotNull(page);
-        Assert.isTrue(mock.calls[0].contains('page=2') && mock.calls[0].contains('status=missing'));
+        System.runAs(SFBackupTestUtil.adminUser()) {
+            ServiceMock mock = new ServiceMock();
+            Test.setMock(HttpCalloutMock.class, mock);
+            Restore_Job__c job = insertJob('Ready', 'preview-123', null);
+            Test.startTest();
+            Object page = SFBackupConsoleController.getPreview(job.Id, 2, 'missing', 'Account');
+            Test.stopTest();
+            Assert.isNotNull(page);
+            Assert.isTrue(mock.calls[0].contains('page=2') && mock.calls[0].contains('status=missing'));
+        }
     }
 
     @IsTest
     static void startRestoreQueuesTheJob() {
-        Test.setMock(HttpCalloutMock.class, new ServiceMock());
-        Restore_Job__c job = insertJob('Ready', 'preview-123', null);
-        Test.startTest();
-        job = SFBackupConsoleController.startRestore(job.Id);
-        Test.stopTest();
-        Assert.areEqual('Queued', job.Status__c);
-        Assert.areEqual('restore-preview-123', job.Restore_Instance_Id__c);
-        Assert.areEqual(1, SFBackupConsoleController.recentJobs().size());
-        Assert.areEqual(job.Id, SFBackupConsoleController.getJob(job.Id).Id);
+        System.runAs(SFBackupTestUtil.adminUser()) {
+            Test.setMock(HttpCalloutMock.class, new ServiceMock());
+            Restore_Job__c job = insertJob('Ready', 'preview-123', null);
+            Test.startTest();
+            job = SFBackupConsoleController.startRestore(job.Id);
+            Test.stopTest();
+            Assert.areEqual('Queued', job.Status__c);
+            Assert.areEqual('restore-preview-123', job.Restore_Instance_Id__c);
+            Assert.areEqual(1, SFBackupConsoleController.recentJobs().size());
+            Assert.areEqual(job.Id, SFBackupConsoleController.getJob(job.Id).Id);
+        }
     }
 
     @IsTest
     static void cancelCallsTheService() {
-        ServiceMock mock = new ServiceMock();
-        Test.setMock(HttpCalloutMock.class, mock);
-        Restore_Job__c job = insertJob('Running', 'preview-123', 'restore-preview-123');
-        Test.startTest();
-        SFBackupConsoleController.cancelRestore(job.Id);
-        Test.stopTest();
-        Assert.isTrue(mock.calls[0].endsWith('/cancel'));
+        System.runAs(SFBackupTestUtil.adminUser()) {
+            ServiceMock mock = new ServiceMock();
+            Test.setMock(HttpCalloutMock.class, mock);
+            Restore_Job__c job = insertJob('Running', 'preview-123', 'restore-preview-123');
+            Test.startTest();
+            SFBackupConsoleController.cancelRestore(job.Id);
+            Test.stopTest();
+            Assert.isTrue(mock.calls[0].endsWith('/cancel'));
+        }
     }
 
     @IsTest
     static void restoreNeedsReadyPreview() {
-        Test.setMock(HttpCalloutMock.class, new ServiceMock());
-        Id jobId = SFBackupConsoleController.createRestoreJob(request());
-        try {
-            SFBackupConsoleController.startRestore(jobId);
-            Assert.fail('Expected an exception');
-        } catch (AuraHandledException e) {
-            Assert.isTrue(e.getMessage().contains('preview'));
+        System.runAs(SFBackupTestUtil.adminUser()) {
+            Test.setMock(HttpCalloutMock.class, new ServiceMock());
+            Id jobId = SFBackupConsoleController.createRestoreJob(request());
+            try {
+                SFBackupConsoleController.startRestore(jobId);
+                Assert.fail('Expected an exception');
+            } catch (AuraHandledException e) {
+                Assert.isTrue(e.getMessage().contains('preview'));
+            }
         }
     }
 
     @IsTest
     static void backupsAndDescribe() {
-        Test.setMock(HttpCalloutMock.class, new ServiceMock());
-        Test.startTest();
-        Assert.isNotNull(SFBackupConsoleController.listSnapshots());
-        Assert.isNotNull(SFBackupConsoleController.getSnapshot('20261128T202800Z'));
-        Assert.isNotNull(SFBackupConsoleController.startBackup('FULL'));
-        Assert.isNotNull(SFBackupConsoleController.getInstance('abc'));
-        Test.stopTest();
-        Assert.isFalse(SFBackupConsoleController.getFields('Account').isEmpty());
-        Assert.isFalse(SFBackupConsoleController.getChildRelationships('Account').isEmpty());
+        System.runAs(SFBackupTestUtil.adminUser()) {
+            Test.setMock(HttpCalloutMock.class, new ServiceMock());
+            Test.startTest();
+            Assert.isNotNull(SFBackupConsoleController.listSnapshots());
+            Assert.isNotNull(SFBackupConsoleController.getSnapshot('20261128T202800Z'));
+            Assert.isNotNull(SFBackupConsoleController.startBackup('FULL'));
+            Assert.isNotNull(SFBackupConsoleController.getInstance('abc'));
+            Test.stopTest();
+            Assert.isFalse(SFBackupConsoleController.getFields('Account').isEmpty());
+            Assert.isFalse(SFBackupConsoleController.getChildRelationships('Account').isEmpty());
+        }
     }
 
     @IsTest
     static void serviceErrorsReachTheUser() {
-        Test.setMock(HttpCalloutMock.class, new ServiceMock());
-        try {
-            SFBackupApi.send('GET', 'fail', null);
-            Assert.fail('Expected an exception');
-        } catch (SFBackupApi.ApiException e) {
-            Assert.isTrue(e.getMessage().contains('boom'));
+        System.runAs(SFBackupTestUtil.adminUser()) {
+            Test.setMock(HttpCalloutMock.class, new ServiceMock());
+            try {
+                SFBackupApi.send('GET', 'fail', null);
+                Assert.fail('Expected an exception');
+            } catch (SFBackupApi.ApiException e) {
+                Assert.isTrue(e.getMessage().contains('boom'));
+            }
         }
     }
 
     @IsTest
     static void badInputIsRejected() {
-        try {
-            SFBackupConsoleController.createRestoreJob('not json');
-            Assert.fail('Expected an exception');
-        } catch (AuraHandledException e) {
-            Assert.isNotNull(e.getMessage());
-        }
-        try {
-            SFBackupConsoleController.getFields('No_Such_Object__c');
-            Assert.fail('Expected an exception');
-        } catch (AuraHandledException e) {
-            Assert.isNotNull(e.getMessage());
+        System.runAs(SFBackupTestUtil.adminUser()) {
+            try {
+                SFBackupConsoleController.createRestoreJob('not json');
+                Assert.fail('Expected an exception');
+            } catch (AuraHandledException e) {
+                Assert.isNotNull(e.getMessage());
+            }
+            try {
+                SFBackupConsoleController.getFields('No_Such_Object__c');
+                Assert.fail('Expected an exception');
+            } catch (AuraHandledException e) {
+                Assert.isNotNull(e.getMessage());
+            }
         }
     }
 }

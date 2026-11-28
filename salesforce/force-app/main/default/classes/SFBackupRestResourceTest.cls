@@ -22,14 +22,15 @@ private class SFBackupRestResourceTest {
 
     @IsTest
     static void undeleteReturnsPerRecordResults() {
-        Account acc = new Account(Name = 'Restore me');
+        // Uses the package's own object, so org-specific rules on standard objects can't interfere.
+        Restore_Job__c acc = new Restore_Job__c(Object_Name__c = 'Account');
         insert acc;
         delete acc;
         post('undelete', new Map<String, Object>{ 'ids' => new List<String>{ acc.Id } });
         List<Object> results = (List<Object>) JSON.deserializeUntyped(RestContext.response.responseBody.toString());
         Map<String, Object> first = (Map<String, Object>) results[0];
         Assert.areEqual(true, first.get('success'));
-        Assert.areEqual(1, [SELECT COUNT() FROM Account WHERE Id = :acc.Id]);
+        Assert.areEqual(1, [SELECT COUNT() FROM Restore_Job__c WHERE Id = :acc.Id]);
 
         // undeleting a record that isn't deleted reports an error instead of failing the batch
         post('undelete', new Map<String, Object>{ 'ids' => new List<String>{ acc.Id } });
