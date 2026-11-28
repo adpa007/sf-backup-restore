@@ -96,6 +96,16 @@ async def scheduled_backup(timer: func.TimerRequest, client: df.DurableOrchestra
 
 
 # ===================================================================== API
+@app.route(route="keycheck", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)
+def keycheck(req: func.HttpRequest) -> func.HttpResponse:
+    """Diagnostics for 'Azure rejected the key': length and an 8-character fingerprint of the key that arrived,
+    never the key itself. Compare with the fingerprint of the Function App's default key."""
+    import hashlib
+    key = req.headers.get("x-functions-key") or req.params.get("code") or ""
+    return _json({"present": bool(key), "length": len(key), "sha256_8": hashlib.sha256(key.encode()).hexdigest()[:8],
+                  "edges_trimmed": key != key.strip()})
+
+
 @app.route(route="health", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)
 def health(req: func.HttpRequest) -> func.HttpResponse:
     return _json({"status": "ok"})

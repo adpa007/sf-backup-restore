@@ -9,3 +9,5 @@ echo "3 SF named cred : $(apex "HttpRequest r=new HttpRequest();r.setEndpoint('c
 echo "4 SF ?code=key  : $(apex "HttpRequest r=new HttpRequest();r.setEndpoint('callout:SFBackup_Azure/api/status?code=$K');r.setMethod('GET');System.debug('RESULT '+new Http().send(r).getStatusCode());")"
 echo "5 SF hdr direct : $(apex "HttpRequest r=new HttpRequest();r.setEndpoint('callout:SFBackup_Azure/api/status');r.setHeader('x-functions-key','$K');r.setMethod('GET');System.debug('RESULT '+new Http().send(r).getStatusCode());")"
 echo "6 NC url        : $(sf api request rest '/services/data/v64.0/named-credentials/named-credential-setup/SFBackup_Azure' -o "$SF_ALIAS" 2>/dev/null | jq -r '.calloutUrl // .message' | cut -c1-80)"
+echo "7 key sent by SF: $(apex "HttpRequest r=new HttpRequest();r.setEndpoint('callout:SFBackup_Azure/api/keycheck');r.setMethod('GET');System.debug('RESULT '+new Http().send(r).getBody());")"
+echo "  expected      : $(printf %s "$K" | sha256sum | cut -c1-8) length ${#K}"
