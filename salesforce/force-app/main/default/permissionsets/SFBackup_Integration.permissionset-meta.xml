@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <PermissionSet xmlns="http://soap.sforce.com/2006/04/metadata">
     <label>SF Backup Integration</label>
-    <description>For the integration user the backup service signs in as: reads the policy, reports runs, updates restore jobs, and uses the undelete and bypass endpoints. The user also needs API Enabled, View All Data, Query All Files and (for restores) Modify All Data; see docs/setup.md.</description>
+    <description>For the backup service's integration user: read the policy, report runs, update restore jobs, call the undelete and bypass endpoints. Also needs API Enabled, View All Data and Query All Files.</description>
     <hasActivationRequired>false</hasActivationRequired>
     <classAccesses>
         <apexClass>SFBackupRestResource</apexClass>
