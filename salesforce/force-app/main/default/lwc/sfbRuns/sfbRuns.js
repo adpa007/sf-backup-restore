@@ -149,12 +149,12 @@ export default class SfbRuns extends LightningElement {
         const type = event.detail.value;
         try {
             await startBackup({ backupType: type });
-            this.notice = `${type === 'FULL' ? 'Full' : 'Incremental'} backup started. It appears here within a minute.`;
+            this.notice = `${type === 'FULL' ? 'Full' : 'Incremental'} backup started. It appears here once Azure has listed the objects (a few minutes for orgs with 1,000+ objects).`;
             // eslint-disable-next-line @lwc/lwc/no-async-operation
             setTimeout(() => {
                 this._selected = null;
                 this.refresh();
-            }, 30000);
+            }, 60000);
         } catch (e) {
             this.toast('Could not start the backup', errorMessage(e), 'error');
         }

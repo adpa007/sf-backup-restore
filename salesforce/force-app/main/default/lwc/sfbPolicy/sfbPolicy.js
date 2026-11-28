@@ -144,7 +144,7 @@ export default class SfbPolicy extends LightningElement {
             this.objects = rows
                 .map((o) => ({
                     ...o,
-                    label: o.label || o.name,
+                    label: o.label && !o.label.startsWith('__MISSING') ? o.label : o.name,
                     kind: o.namespace ? `Managed (${o.namespace})` : o.custom ? 'Custom' : 'Standard'
                 }))
                 .sort((a, b) => a.label.localeCompare(b.label));
