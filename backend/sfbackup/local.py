@@ -58,7 +58,8 @@ def run_backup(svc: Services, request: dict | None = None, now: datetime | None 
 
 def run_preview(svc: Services, request: dict, job_id: str | None = None) -> tuple[str, dict]:
     job_id = job_id or f"preview-{uuid.uuid4().hex[:20]}"
-    svc.store.upsert("jobs", "job", job_id, {"status": "Previewing", "request": request})
+    svc.store.upsert("jobs", "job", job_id, {"status": "Previewing", "object": request.get("object"),
+                                             "mode": request.get("mode")})
     return job_id, restore.preview(svc, job_id, request)
 
 

@@ -94,7 +94,8 @@ async def start_preview(req: func.HttpRequest, client: df.DurableOrchestrationCl
     except ValueError as exc:
         return _json({"error": str(exc)}, 400)
     instance_id = f"preview-{uuid.uuid4().hex[:20]}"
-    get_services().store.upsert("jobs", "job", instance_id, {"status": "Previewing", "request": body})
+    get_services().store.upsert("jobs", "job", instance_id, {"status": "Previewing", "object": body["object"],
+                                                             "mode": body["mode"]})
     await client.start_new("preview_orchestrator", instance_id, body)
     return _json({"previewId": instance_id}, 202)
 
@@ -248,7 +249,12 @@ def preview_orchestrator(context: df.DurableOrchestrationContext):
 def restore_orchestrator(context: df.DurableOrchestrationContext):
     inp = context.get_input()
     job_id, sf_job_id = inp["job_id"], inp.get("sf_job_id")
-    plan = yield context.call_activity("a_restore_begin", {"job_id": job_id, "sf_job_id": sf_job_id})
+    try:
+        plan = yield context.call_activity("a_restore_begin", {"job_id": job_id, "sf_job_id": sf_job_id})
+    except Exception as exc:
+        yield context.call_activity("a_job_failed", {"job_id": job_id, "sf_job_id": sf_job_id,
+                                                    "error": f"Restore could not start: {exc}"})
+        return {"status": "Failed", "error": str(exc)}
     chunk = int(plan.get("chunk", 2000))
     total = sum(plan["counts"].values()) + plan["files"]
     totals = {k: 0 for k in ("processed", "inserted", "undeleted", "updated", "skipped", "failed",
@@ -363,7 +369,7 @@ def a_preview_ready(payload) -> dict:
 def a_job_failed(payload) -> dict:
     p = _in(payload)
     svc = get_services()
-    svc.store.upsert("jobs", "job", p["job_id"], {"status": "Failed", "error": p["error"][:30000]})
+    svc.store.upsert("jobs", "job", p["job_id"], {"status": "Failed", "error": p["error"][:8000]})
     restore.update_sf_job(svc, p.get("sf_job_id"), {"Status__c": "Failed", "Message__c": p["error"][:32000]})
     return {"ok": True}
 

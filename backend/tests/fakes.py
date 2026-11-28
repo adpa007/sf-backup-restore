@@ -14,7 +14,7 @@ _counter = itertools.count(1)
 
 
 def new_id(prefix: str) -> str:
-    return f"{prefix}{next(_counter):015d}"
+    return f"{prefix}{next(_counter):012d}AAA"  # like real Ids: unique in the first 15, then a 3-char suffix
 
 
 def ts(dt: datetime) -> str:

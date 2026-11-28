@@ -189,3 +189,15 @@ def test_retention_keeps_the_full_backup_that_kept_runs_depend_on(env):
     types = [r["type"] for r in runs]
     assert types[0] == "FULL"  # the oldest kept run is a full one
     assert len(runs) <= 5
+
+
+def test_large_id_lists_stay_out_of_table_rows(env):
+    org, svc = env
+    acme, *_ = seed(org)
+    local.run_backup(svc, now=T0)
+    snapshot = backup.list_runs(svc)[-1]["RowKey"]
+    ids = [acme] + [f"001ZZ{n:010d}AAA" for n in range(5000)]  # ~100 KB of Ids
+    job_id, summary = local.run_preview(svc, {"snapshot": snapshot, "object": "Account", "mode": "revert",
+                                              "filter": {"ids": ids}})
+    assert summary["objects"][0]["total"] == 1
+    assert svc.target.get_json(f"restore/{job_id}/request.json")["filter"]["ids"][0] == acme

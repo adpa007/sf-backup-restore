@@ -60,13 +60,20 @@ class StateStore(ABC):
             self.upsert(table, pk, rk, data)
 
 
+MAX_PROPERTY_CHARS = 32_000  # Azure Table string properties hold up to 64 KiB (32K UTF-16 characters)
+
+
 class MemoryStateStore(StateStore):
     def __init__(self) -> None:
         self.data: dict[str, dict[tuple[str, str], dict]] = {t: {} for t in TABLES}
 
     def upsert(self, table, pk, rk, data):
+        encoded = _encode(data)
+        for k, v in encoded.items():  # fail like Azure would, so tests catch oversized rows
+            if isinstance(v, str) and len(v) > MAX_PROPERTY_CHARS:
+                raise ValueError(f"{table}.{k} is {len(v)} characters; Azure Tables allow {MAX_PROPERTY_CHARS}")
         current = self.data[table].get((pk, rk), {"PartitionKey": pk, "RowKey": rk})
-        current.update(_encode(data))
+        current.update(encoded)
         self.data[table][(pk, rk)] = current
 
     def get(self, table, pk, rk):

@@ -186,8 +186,9 @@ def preview(svc: Services, job_id: str, req: dict) -> dict:
         "files": {"links": sum(1 for f in file_items if f["kind"] == "link"),
                   "attachments": sum(1 for f in file_items if f["kind"] == "att")},
     }
-    svc.store.upsert("jobs", "job", job_id, {"status": "Ready", "request": req, "summary": summary,
-                                             "previewed": _now()})
+    svc.target.put_json(f"restore/{job_id}/request.json", req)  # can hold thousands of Ids: too big for a table row
+    svc.store.upsert("jobs", "job", job_id, {"status": "Ready", "mode": req["mode"], "object": req["object"],
+                                             "summary": summary, "previewed": _now()})
     return summary
 
 
@@ -253,7 +254,7 @@ def _record_payload(row: dict, fields: list[dict], idmap: dict[str, str], for_up
 
 def restore_object_chunk(svc: Services, job_id: str, obj: str, offset: int, limit: int) -> dict:
     job = svc.store.get("jobs", "job", job_id)
-    mode = job["request"]["mode"]
+    mode = job["mode"]
     schemas = svc.target.get_json(f"restore/{job_id}/schemas.json")
     sch = schemas[obj]
     rows = list(islice(_read_jsonl(svc, paths.restore_set(job_id, obj)), offset, offset + limit))
@@ -520,5 +521,5 @@ def restore_end(svc: Services, job_id: str, sf_job_id: str | None, totals: dict,
                                    "Records_Processed__c": totals.get("processed", 0),
                                    "Records_Failed__c": totals.get("failed", 0), "Message__c": message[:32000]})
     svc.store.upsert("jobs", "job", job_id, {"status": status, "finished": _now(), "totals": totals,
-                                             "message": message[:30000]})
+                                             "message": message[:8000]})
     return {"status": status, "message": message, "errors": len(errors)}
