@@ -47,8 +47,9 @@ public without sharing class SFBackupNotifier {
         Map<String, String> words = new Map<String, String>{
             'Failed' => 'failed', 'Partial' => 'finished with errors', 'Completed' => 'completed', 'Cancelled' => 'was cancelled'
         };
+        Integer failed = r.Objects_Failed__c == null ? 0 : r.Objects_Failed__c.intValue();
         return 'Salesforce backup ' + words.get(r.Status__c) + ' (' + (r.Type__c == null ? '' : r.Type__c + ', ')
-            + (r.Objects_Failed__c == null ? 0 : r.Objects_Failed__c.intValue()) + ' objects failed)';
+            + failed + (failed == 1 ? ' object failed)' : ' objects failed)');
     }
 
     private static void notify(Backup_Policy__c policy, Backup_Run__c r) {
