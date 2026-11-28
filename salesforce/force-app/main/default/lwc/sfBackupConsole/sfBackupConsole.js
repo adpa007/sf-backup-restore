@@ -60,7 +60,7 @@ function runIdToDate(runId) {
 }
 
 export default class SfBackupConsole extends LightningElement {
-    activeTab = 'backups';
+    activeTab = 'home';
     setupChecked = false;
 
     // backups
@@ -271,6 +271,19 @@ export default class SfBackupConsole extends LightningElement {
     }
 
     // ------------------------------------------------------------ setup
+    handleNavigate(event) {
+        const { tab, runId } = event.detail;
+        this.activeTab = tab;
+        if (runId) {
+            // the Backups tab renders lazily; give it a moment before asking it to open the run
+            // eslint-disable-next-line @lwc/lwc/no-async-operation
+            setTimeout(() => {
+                const runs = this.template.querySelector('c-sfb-runs');
+                if (runs) runs.showRun(runId);
+            }, 300);
+        }
+    }
+
     handleSetupStatus(event) {
         // Open on Setup until the Azure connection is saved.
         if (!event.detail.connected && !this.setupChecked) {
@@ -283,6 +296,7 @@ export default class SfBackupConsole extends LightningElement {
     handleTabActive(event) {
         this.activeTab = event.target.value;
         if (this.activeTab === 'history') this.loadHistory();
+        if (this.activeTab === 'restore' && !this.snapshotsLoaded) this.loadSnapshots();
     }
 
     async loadSnapshots() {

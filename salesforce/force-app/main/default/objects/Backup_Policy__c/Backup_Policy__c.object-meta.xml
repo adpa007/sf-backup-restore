@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Backup Policy</label>
+    <pluralLabel>Backup Policies</pluralLabel>
+    <nameField>
+        <label>Policy Name</label>
+        <type>Text</type>
+    </nameField>
+    <deploymentStatus>Deployed</deploymentStatus>
+    <sharingModel>ReadWrite</sharingModel>
+    <enableReports>true</enableReports>
+    <enableSearch>false</enableSearch>
+    <enableActivities>false</enableActivities>
+    <enableHistory>true</enableHistory>
+    <description>What to back up, when, and who to notify. Edited in Backup Console &gt; Policies; read by the backup service before every run.</description>
+</CustomObject>

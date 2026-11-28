@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomApplication xmlns="http://soap.sforce.com/2006/04/metadata">
+    <brand>
+        <headerColor>#0B5CAB</headerColor>
+        <shouldOverrideOrgTheme>false</shouldOverrideOrgTheme>
+    </brand>
+    <description>Back up and restore Salesforce data and files.</description>
+    <formFactors>Large</formFactors>
+    <isNavAutoTempTabsDisabled>false</isNavAutoTempTabsDisabled>
+    <isNavPersonalizationDisabled>false</isNavPersonalizationDisabled>
+    <label>SF Backup</label>
+    <navType>Standard</navType>
+    <tabs>SFBackup_Console</tabs>
+    <tabs>Backup_Run__c</tabs>
+    <tabs>Restore_Job__c</tabs>
+    <uiType>Lightning</uiType>
+</CustomApplication>

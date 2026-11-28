@@ -1,0 +1,128 @@
+<template>
+    <template lwc:if={loading}>
+        <lightning-spinner alternative-text="Loading" size="small"></lightning-spinner>
+    </template>
+    <template lwc:if={policy}>
+        <!-- Schedule -->
+        <div class="section">
+            <div class="slds-grid slds-grid_align-spread">
+                <h3 class="slds-text-heading_small">Schedule</h3>
+                <lightning-input type="toggle" label="Backups on" checked={policy.Active__c} data-field="Active__c"
+                    onchange={setCheckbox} message-toggle-active="On" message-toggle-inactive="Paused"></lightning-input>
+            </div>
+            <div class="slds-grid slds-gutters slds-wrap slds-m-top_small">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3">
+                    <lightning-radio-group label="Run" options={scheduleOptions} value={policy.Schedule_Type__c}
+                        data-field="Schedule_Type__c" onchange={setValue} type="button"></lightning-radio-group>
+                </div>
+                <template lwc:if={isDaily}>
+                    <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-6">
+                        <lightning-input type="time" label="At" value={timeValue} onchange={setTime}></lightning-input>
+                    </div>
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                        <lightning-checkbox-group label="On these days (none ticked = every day)" options={dayOptions}
+                            value={daysValue} onchange={setDays} class="slds-form-element_horizontal"></lightning-checkbox-group>
+                    </div>
+                </template>
+                <template lwc:if={isHourly}>
+                    <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-4">
+                        <lightning-combobox label="Every" options={intervalOptions} value={intervalValue} onchange={setInterval}></lightning-combobox>
+                    </div>
+                </template>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-4">
+                    <lightning-combobox label="Time zone" options={zoneOptions} value={policy.Time_Zone__c}
+                        data-field="Time_Zone__c" onchange={setValue}></lightning-combobox>
+                </div>
+            </div>
+            <p class="summary slds-m-top_small">{scheduleSummary}</p>
+        </div>
+
+        <!-- Retention -->
+        <div class="section">
+            <h3 class="slds-text-heading_small slds-m-bottom_small">Full backups and retention</h3>
+            <div class="slds-grid slds-gutters slds-wrap">
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-4">
+                    <lightning-combobox label="Weekly full backup on" options={fullDayOptions} value={policy.Full_Backup_Day__c}
+                        data-field="Full_Backup_Day__c" onchange={setValue}></lightning-combobox>
+                </div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_1-of-4">
+                    <lightning-input type="number" label="Keep backups for (days)" min="1" max="3650" value={policy.Retention_Days__c}
+                        data-field="Retention_Days__c" onchange={setNumber}></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                    <lightning-slider label="Objects backed up in parallel" min="1" max="25" value={policy.Parallelism__c}
+                        data-field="Parallelism__c" onchange={setNumber}></lightning-slider>
+                    <p class="slds-text-body_small slds-text-color_weak">Higher is faster but uses more Salesforce API capacity.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Files -->
+        <div class="section">
+            <h3 class="slds-text-heading_small slds-m-bottom_small">Files</h3>
+            <lightning-input type="toggle" label="Back up Salesforce Files (ContentVersion)" checked={policy.Backup_Files__c}
+                data-field="Backup_Files__c" onchange={setCheckbox}></lightning-input>
+            <lightning-input type="toggle" label="Back up legacy Attachments" checked={policy.Backup_Attachments__c}
+                data-field="Backup_Attachments__c" onchange={setCheckbox} class="slds-m-top_x-small"></lightning-input>
+            <p class="slds-text-body_small slds-text-color_weak slds-m-top_x-small">Each file version is stored once, however many backups include it.</p>
+        </div>
+
+        <!-- Notifications -->
+        <div class="section">
+            <h3 class="slds-text-heading_small slds-m-bottom_small">Notifications</h3>
+            <lightning-input label="Email these addresses (comma-separated)" value={policy.Notify_Emails__c}
+                data-field="Notify_Emails__c" onchange={setValue}></lightning-input>
+            <div class="slds-grid slds-gutters slds-m-top_small">
+                <div class="slds-col"><lightning-input type="checkbox" label="When a backup fails" checked={policy.Notify_On_Failure__c}
+                    data-field="Notify_On_Failure__c" onchange={setCheckbox}></lightning-input></div>
+                <div class="slds-col"><lightning-input type="checkbox" label="When some objects fail" checked={policy.Notify_On_Partial__c}
+                    data-field="Notify_On_Partial__c" onchange={setCheckbox}></lightning-input></div>
+                <div class="slds-col"><lightning-input type="checkbox" label="After every successful backup" checked={policy.Notify_On_Success__c}
+                    data-field="Notify_On_Success__c" onchange={setCheckbox}></lightning-input></div>
+            </div>
+            <p class="slds-text-body_small slds-text-color_weak slds-m-top_x-small">
+                People with the SF Backup Admin permission set also get a bell notification in Salesforce.
+                Sandboxes often have email delivery switched off (Setup → Deliverability).
+            </p>
+        </div>
+
+        <div class="slds-m-bottom_large">
+            <lightning-button variant="brand" label="Save policy" onclick={savePolicy}></lightning-button>
+            <span class="slds-text-body_small slds-text-color_weak slds-m-left_small">{lastSaved}</span>
+        </div>
+
+        <!-- Objects -->
+        <div class="section">
+            <h3 class="slds-text-heading_small slds-m-bottom_small">Objects to back up</h3>
+            <lightning-radio-group label="Back up" options={modeOptions} value={mode} onchange={setMode} type="button"></lightning-radio-group>
+            <template lwc:if={objectsError}>
+                <p class="slds-text-color_error slds-m-top_small">{objectsError}</p>
+            </template>
+            <template lwc:if={objects}>
+                <div class="slds-grid slds-gutters slds-grid_vertical-align-end slds-m-top_small">
+                    <div class="slds-col slds-size_1-of-3">
+                        <lightning-input type="search" label="Find an object" value={search} onchange={setSearch}></lightning-input>
+                    </div>
+                    <div class="slds-col slds-size_1-of-4">
+                        <lightning-combobox label="Show" options={objectFilterOptions} value={objectFilter} onchange={setObjectFilter}></lightning-combobox>
+                    </div>
+                    <div class="slds-col">
+                        <lightning-button-group>
+                            <lightning-button label="Tick all shown" onclick={tickShown}></lightning-button>
+                            <lightning-button label="Untick all shown" onclick={untickShown}></lightning-button>
+                        </lightning-button-group>
+                    </div>
+                </div>
+                <p class="slds-m-vertical_x-small"><b>{selectedCount}</b> of {totalCount} objects will be backed up · showing {shownCount}</p>
+                <div class="object-table">
+                    <lightning-datatable key-field="name" data={shownRows} columns={objectColumns}
+                        selected-rows={shownSelected} onrowselection={rowSelection}></lightning-datatable>
+                </div>
+                <lightning-button class="slds-m-top_small" variant="brand" label="Save object selection" onclick={saveObjects}></lightning-button>
+            </template>
+            <template lwc:else>
+                <lightning-button class="slds-m-top_small" label="Load objects" onclick={loadObjects}></lightning-button>
+            </template>
+        </div>
+    </template>
+</template>

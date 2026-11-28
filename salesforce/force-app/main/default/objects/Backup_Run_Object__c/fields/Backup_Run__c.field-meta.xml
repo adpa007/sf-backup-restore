@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Backup_Run__c</fullName>
+    <label>Backup Run</label>
+    <type>MasterDetail</type>
+    <referenceTo>Backup_Run__c</referenceTo>
+    <relationshipLabel>Failed Objects</relationshipLabel>
+    <relationshipName>Failed_Objects</relationshipName>
+    <relationshipOrder>0</relationshipOrder>
+    <reparentableMasterDetail>false</reparentableMasterDetail>
+    <writeRequiresMasterRead>false</writeRequiresMasterRead>
+</CustomField>

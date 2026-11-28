@@ -1,0 +1,74 @@
+<template>
+    <div class="slds-grid slds-grid_align-spread slds-m-bottom_small">
+        <p class="slds-text-color_weak slds-p-top_x-small">Backups run on the schedule set under Policies. You can also start one now.</p>
+        <div>
+            <lightning-button-icon icon-name="utility:refresh" alternative-text="Refresh" onclick={refresh} class="slds-m-right_x-small"></lightning-button-icon>
+            <lightning-button-menu label="Run backup now" alternative-text="Run backup now" menu-alignment="right" onselect={runNow}>
+                <lightning-menu-item value="INCREMENTAL" label="Incremental (changes since last run)"></lightning-menu-item>
+                <lightning-menu-item value="FULL" label="Full (all data and files)"></lightning-menu-item>
+            </lightning-button-menu>
+        </div>
+    </div>
+    <template lwc:if={notice}>
+        <div class="slds-notify slds-notify_alert slds-alert_info slds-m-bottom_small" role="status">{notice}</div>
+    </template>
+
+    <div class="slds-grid slds-gutters slds-wrap">
+        <!-- run list -->
+        <div class="slds-col slds-size_1-of-1 slds-large-size_2-of-5 slds-m-bottom_medium">
+            <div class="panel">
+                <p class="slds-text-heading_small slds-m-bottom_small">Backup runs</p>
+                <template lwc:if={hasRuns}>
+                    <lightning-datatable key-field="Run_Id__c" data={runRows} columns={runColumns} hide-checkbox-column
+                        max-row-selection="1" onrowaction={selectRun}></lightning-datatable>
+                </template>
+                <template lwc:else>
+                    <p class="slds-text-color_weak">No backups yet. Use <b>Run backup now</b> or wait for the schedule.</p>
+                </template>
+            </div>
+        </div>
+
+        <!-- run detail -->
+        <div class="slds-col slds-size_1-of-1 slds-large-size_3-of-5">
+            <template lwc:if={run}>
+                <div class="panel">
+                    <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                        <div>
+                            <p class="slds-text-heading_small">{run.Name} · {run.Type__c} backup <span class={runBadge}>{run.Status__c}</span></p>
+                            <p class="slds-text-body_small slds-text-color_weak">
+                                Started {startedLabel} · {durationLabel} · triggered by {run.Triggered_By__c}
+                            </p>
+                        </div>
+                        <template lwc:if={isRunning}>
+                            <lightning-button label="Cancel backup" variant="destructive-text" onclick={cancel}></lightning-button>
+                        </template>
+                    </div>
+                    <lightning-progress-bar value={progress} size="large" class="slds-m-vertical_small"></lightning-progress-bar>
+                    <div class="slds-grid slds-gutters slds-m-bottom_small">
+                        <div class="slds-col"><p class="slds-text-title">Objects</p><p class="metric-value">{objectsLabel}</p></div>
+                        <div class="slds-col"><p class="slds-text-title">Failed</p><p class="metric-value">{failedLabel}</p></div>
+                        <div class="slds-col"><p class="slds-text-title">Records</p><p class="metric-value">{recordsLabel}</p></div>
+                        <div class="slds-col"><p class="slds-text-title">Files</p><p class="metric-value">{filesLabel}</p></div>
+                    </div>
+                    <template lwc:if={run.Message__c}>
+                        <p class="slds-m-bottom_small">{run.Message__c}</p>
+                    </template>
+
+                    <div class="slds-grid slds-gutters slds-grid_vertical-align-end slds-m-bottom_x-small">
+                        <div class="slds-col slds-size_1-of-3">
+                            <lightning-combobox label="Show" value={objectFilter} options={filterOptions} onchange={changeFilter}></lightning-combobox>
+                        </div>
+                        <div class="slds-col slds-size_2-of-3">
+                            <lightning-input type="search" label="Find an object" value={search} onchange={changeSearch}></lightning-input>
+                        </div>
+                    </div>
+                    <p class="slds-text-body_small slds-text-color_weak slds-m-bottom_x-small">{objectCountLabel}</p>
+                    <div class="object-table">
+                        <lightning-datatable key-field="object" data={objectRows} columns={objectColumns} hide-checkbox-column
+                            wrap-text-max-lines="3"></lightning-datatable>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </div>
+</template>

@@ -1,0 +1,12 @@
+.section {
+    border: 1px solid var(--slds-g-color-border-base-1, #e5e5e5);
+    border-radius: 0.75rem;
+    padding: 1rem;
+    margin-bottom: 1rem;
+}
+.object-table {
+    height: 28rem;
+}
+.summary {
+    font-style: italic;
+}

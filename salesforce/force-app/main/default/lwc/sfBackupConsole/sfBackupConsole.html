@@ -1,41 +1,24 @@
 <template>
-    <lightning-card title="Backup Console" icon-name="standard:data_integration_hub">
+    <lightning-card title="SF Backup" icon-name="standard:data_integration_hub">
         <lightning-tabset active-tab-value={activeTab}>
+            <!-- ============================== HOME ============================== -->
+            <lightning-tab label="Home" value="home" onactive={handleTabActive}>
+                <div class="step-panel">
+                    <c-sfb-home onnavigate={handleNavigate}></c-sfb-home>
+                </div>
+            </lightning-tab>
+
             <!-- ============================== BACKUPS ============================== -->
             <lightning-tab label="Backups" value="backups" onactive={handleTabActive}>
                 <div class="step-panel">
-                    <div class="slds-grid slds-grid_align-spread slds-m-bottom_small">
-                        <p class="slds-text-color_weak slds-p-top_x-small">
-                            Daily backups run automatically. Full backups run weekly, incrementals on other days.
-                        </p>
-                        <div>
-                            <lightning-button-icon icon-name="utility:refresh" alternative-text="Refresh backups"
-                                onclick={loadSnapshots} class="slds-m-right_x-small"></lightning-button-icon>
-                            <lightning-button-menu label="Run backup now" alternative-text="Run backup now"
-                                menu-alignment="right" onselect={handleRunBackup}>
-                                <lightning-menu-item value="INCREMENTAL" label="Incremental (changes since last run)"></lightning-menu-item>
-                                <lightning-menu-item value="FULL" label="Full (all data and files)"></lightning-menu-item>
-                            </lightning-button-menu>
-                        </div>
-                    </div>
-                    <template lwc:if={backupNotice}>
-                        <div class="slds-notify slds-notify_alert slds-alert_info slds-m-bottom_small" role="status">
-                            {backupNotice}
-                        </div>
-                    </template>
-                    <template lwc:if={loadingSnapshots}>
-                        <lightning-spinner alternative-text="Loading backups" size="small"></lightning-spinner>
-                    </template>
-                    <template lwc:if={hasSnapshots}>
-                        <lightning-datatable key-field="id" data={snapshots} columns={snapshotColumns}
-                            hide-checkbox-column onrowaction={handleSnapshotAction}></lightning-datatable>
-                    </template>
-                    <template lwc:elseif={snapshotsEmpty}>
-                        <div class="slds-text-align_center slds-p-around_large">
-                            <p class="slds-text-heading_small">No backups yet</p>
-                            <p class="slds-text-color_weak">The first backup is always a full one. Start it now or wait for tonight's run.</p>
-                        </div>
-                    </template>
+                    <c-sfb-runs></c-sfb-runs>
+                </div>
+            </lightning-tab>
+
+            <!-- ============================== POLICIES ============================== -->
+            <lightning-tab label="Policies" value="policies" onactive={handleTabActive}>
+                <div class="step-panel">
+                    <c-sfb-policy></c-sfb-policy>
                 </div>
             </lightning-tab>
 

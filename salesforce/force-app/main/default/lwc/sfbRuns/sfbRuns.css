@@ -1,0 +1,12 @@
+.panel {
+    border: 1px solid var(--slds-g-color-border-base-1, #e5e5e5);
+    border-radius: 0.75rem;
+    padding: 1rem;
+}
+.metric-value {
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+.object-table {
+    height: 26rem;
+}

@@ -1,0 +1,106 @@
+<template>
+    <template lwc:if={loading}>
+        <lightning-spinner alternative-text="Loading dashboard" size="small"></lightning-spinner>
+    </template>
+    <template lwc:if={data}>
+        <template lwc:if={notConnected}>
+            <div class="slds-notify slds-notify_alert slds-alert_warning slds-m-bottom_medium" role="alert">
+                <span>The backup service can't be reached: {data.serviceError}</span>
+                <lightning-button variant="base" label="Open Setup" class="slds-m-left_small" onclick={goSetup}></lightning-button>
+            </div>
+        </template>
+
+        <template lwc:if={running}>
+            <div class="slds-box slds-theme_info slds-m-bottom_medium">
+                <div class="slds-grid slds-grid_vertical-align-center slds-grid_align-spread">
+                    <div>
+                        <p class="slds-text-heading_small">Backup in progress: {running.Name}</p>
+                        <p>{runningLabel}</p>
+                    </div>
+                    <lightning-button label="View progress" onclick={viewRunning}></lightning-button>
+                </div>
+                <lightning-progress-bar value={runningPct} size="large" class="slds-m-top_small"></lightning-progress-bar>
+            </div>
+        </template>
+
+        <div class="slds-grid slds-gutters slds-wrap slds-m-bottom_medium">
+            <div class="slds-col slds-size_1-of-2 slds-large-size_1-of-5 slds-m-bottom_small">
+                <div class="kpi">
+                    <p class="slds-text-title">Last backup</p>
+                    <template lwc:if={last}>
+                        <p class="kpi-value"><span class={lastBadge}>{last.Status__c}</span></p>
+                        <p class="slds-text-body_small slds-text-color_weak">{lastWhen}</p>
+                    </template>
+                    <template lwc:else><p class="kpi-value">None yet</p></template>
+                </div>
+            </div>
+            <div class="slds-col slds-size_1-of-2 slds-large-size_1-of-5 slds-m-bottom_small">
+                <div class="kpi">
+                    <p class="slds-text-title">Next backup</p>
+                    <p class="kpi-value">{nextRelative}</p>
+                    <p class="slds-text-body_small slds-text-color_weak">{nextWhen}</p>
+                </div>
+            </div>
+            <div class="slds-col slds-size_1-of-2 slds-large-size_1-of-5 slds-m-bottom_small">
+                <div class="kpi">
+                    <p class="slds-text-title">Objects protected</p>
+                    <p class="kpi-value">{objectsProtected}</p>
+                    <p class="slds-text-body_small slds-text-color_weak">in the last backup</p>
+                </div>
+            </div>
+            <div class="slds-col slds-size_1-of-2 slds-large-size_1-of-5 slds-m-bottom_small">
+                <div class="kpi">
+                    <p class="slds-text-title">Records (30 days)</p>
+                    <p class="kpi-value">{records30}</p>
+                    <p class="slds-text-body_small slds-text-color_weak">{files30} files copied</p>
+                </div>
+            </div>
+            <div class="slds-col slds-size_1-of-2 slds-large-size_1-of-5 slds-m-bottom_small">
+                <div class="kpi">
+                    <p class="slds-text-title">Problems (7 days)</p>
+                    <p class="kpi-value">{data.problemsLast7Days}</p>
+                    <p class="slds-text-body_small slds-text-color_weak">failed or partial runs</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="slds-grid slds-gutters slds-wrap">
+            <div class="slds-col slds-size_1-of-1 slds-large-size_2-of-3 slds-m-bottom_medium">
+                <div class="kpi">
+                    <p class="slds-text-heading_small slds-m-bottom_small">Records backed up per run (last {bars.length} runs)</p>
+                    <template lwc:if={bars.length}>
+                        <svg width="100%" viewBox="0 0 600 180" role="img" aria-label="Records backed up per run">
+                            <template for:each={bars} for:item="b">
+                                <rect key={b.key} x={b.x} y={b.y} width={b.w} height={b.h} class={b.cls} rx="2">
+                                    <title>{b.title}</title>
+                                </rect>
+                            </template>
+                            <text x="0" y="176" class="chart-axis">{chartStart}</text>
+                            <text x="600" y="176" class="chart-axis" text-anchor="end">{chartEnd}</text>
+                        </svg>
+                        <p class="slds-text-body_small slds-text-color_weak">
+                            Green: completed · Orange: partial · Red: failed · Blue: running
+                        </p>
+                    </template>
+                    <template lwc:else><p class="slds-text-color_weak">Runs appear here after the first backup.</p></template>
+                </div>
+            </div>
+            <div class="slds-col slds-size_1-of-1 slds-large-size_1-of-3 slds-m-bottom_medium">
+                <div class="kpi">
+                    <p class="slds-text-heading_small slds-m-bottom_small">Recent runs</p>
+                    <ul class="slds-has-dividers_bottom-space">
+                        <template for:each={recent} for:item="r">
+                            <li key={r.Id} class="slds-item">
+                                <div class="slds-grid slds-grid_align-spread">
+                                    <a data-id={r.Run_Id__c} onclick={openRun}>{r.Name} · {r.Type__c}</a>
+                                    <span class={r.badge}>{r.Status__c}</span>
+                                </div>
+                                <p class="slds-text-body_small slds-text-color_weak">{r.when} · {r.records} records</p>
+                            </li>
+                        </template>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </template>
+</template>
