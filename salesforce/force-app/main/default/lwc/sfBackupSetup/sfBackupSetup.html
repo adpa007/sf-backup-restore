@@ -1,0 +1,82 @@
+<template>
+    <template lwc:if={loading}>
+        <lightning-spinner alternative-text="Loading setup" size="small"></lightning-spinner>
+    </template>
+
+    <template lwc:if={status}>
+        <template lwc:if={status.connected}>
+            <div class="slds-notify slds-notify_alert slds-alert_info slds-m-bottom_medium" role="status">
+                Connected to {status.functionUrl}. You can re-run any step below to change the setup.
+            </div>
+        </template>
+
+        <!-- Step 1 -->
+        <div class={step1Class}>
+            <h3 class="slds-text-heading_small slds-m-bottom_x-small">1. Create the Salesforce app the backup service signs in with</h3>
+            <p class="slds-m-bottom_small">In <b>Setup → External Client App Manager → New External Client App</b>:</p>
+            <ol class="slds-list_ordered slds-m-bottom_small">
+                <li>Name it <b>SF Backup</b> and enter your email as the contact.</li>
+                <li>Under <b>API (Enable OAuth Settings)</b>: tick <b>Enable OAuth</b>, callback URL <code>https://login.salesforce.com/services/oauth2/success</code>, scopes <b>Manage user data via APIs (api)</b>.</li>
+                <li>Tick <b>Enable Client Credentials Flow</b>, then save.</li>
+                <li>On the app's <b>Policies</b> tab → <b>OAuth Policies</b>: tick <b>Enable Client Credentials Flow</b> and set <b>Run As</b> to the integration user (it needs View All Data, Modify All Data and Query All Files, plus the <i>SF Backup Integration</i> permission set).</li>
+                <li>On the <b>Settings</b> tab → <b>OAuth Settings</b> → <b>Consumer Key and Secret</b>: keep this page open for step 2.</li>
+            </ol>
+            <lightning-button label="Open External Client App Manager" icon-name="utility:new_window"
+                onclick={openAppManager}></lightning-button>
+        </div>
+
+        <!-- Step 2 -->
+        <div class="step">
+            <h3 class="slds-text-heading_small slds-m-bottom_x-small">2. Create the Azure side</h3>
+            <p class="slds-m-bottom_small">
+                Click <b>Deploy to Azure</b>, sign in, choose a subscription and a new resource group, and fill in the form
+                with these values. It takes about 5–10 minutes.
+            </p>
+            <dl class="slds-list_horizontal slds-wrap slds-m-bottom_small">
+                <dt class="slds-item_label slds-text-color_weak">Sf Login Url</dt>
+                <dd class="slds-item_detail copy-value">{status.myDomainUrl}
+                    <lightning-button-icon icon-name="utility:copy" variant="bare" alternative-text="Copy My Domain URL"
+                        data-value={status.myDomainUrl} onclick={copy} class="slds-m-left_x-small"></lightning-button-icon>
+                </dd>
+                <dt class="slds-item_label slds-text-color_weak">Sf Client Id / Secret</dt>
+                <dd class="slds-item_detail">The consumer key and secret from step 1</dd>
+                <dt class="slds-item_label slds-text-color_weak">Budget Email</dt>
+                <dd class="slds-item_detail">Where cost alerts should go</dd>
+            </dl>
+            <lightning-button variant="brand" label="Deploy to Azure" icon-name="utility:new_window"
+                onclick={openDeploy}></lightning-button>
+            <p class="slds-text-body_small slds-text-color_weak slds-m-top_x-small">
+                When it finishes, open the deployment's <b>Outputs</b>: copy <b>functionAppUrl</b>, and open
+                <b>functionKeysPage</b> to copy the <b>default</b> key.
+            </p>
+        </div>
+
+        <!-- Step 3 -->
+        <div class={step3Class}>
+            <h3 class="slds-text-heading_small slds-m-bottom_x-small">3. Connect Salesforce to Azure</h3>
+            <div class="slds-grid slds-gutters slds-wrap">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                    <lightning-input label="Function App URL" placeholder="https://sfbackup-func-abc123.azurewebsites.net"
+                        value={functionUrl} onchange={handleUrl}></lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                    <lightning-input type="password" label="Function key" value={functionKey}
+                        onchange={handleKey} field-level-help="Stored encrypted in Salesforce's credential store; never shown again."></lightning-input>
+                </div>
+            </div>
+            <lightning-button class="slds-m-top_small" variant="brand" label="Save connection" onclick={save}
+                disabled={cannotSave}></lightning-button>
+        </div>
+
+        <!-- Step 4 -->
+        <div class={step4Class}>
+            <h3 class="slds-text-heading_small slds-m-bottom_x-small">4. Test and run the first backup</h3>
+            <lightning-button label="Test connection" icon-name="utility:check" onclick={test} disabled={notConnected}
+                class="slds-m-right_small"></lightning-button>
+            <lightning-button variant="brand" label="Run first backup" onclick={firstBackup} disabled={cannotBackup}></lightning-button>
+            <template lwc:if={testMessage}>
+                <p class={testClass}>{testMessage}</p>
+            </template>
+        </div>
+    </template>
+</template>

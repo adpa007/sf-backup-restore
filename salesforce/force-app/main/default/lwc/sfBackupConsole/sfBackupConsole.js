@@ -61,6 +61,7 @@ function runIdToDate(runId) {
 
 export default class SfBackupConsole extends LightningElement {
     activeTab = 'backups';
+    setupChecked = false;
 
     // backups
     snapshots = [];
@@ -267,6 +268,15 @@ export default class SfBackupConsole extends LightningElement {
     }
     get hasResultFile() {
         return this.job && this.job.ContentDocumentLinks && this.job.ContentDocumentLinks.length > 0;
+    }
+
+    // ------------------------------------------------------------ setup
+    handleSetupStatus(event) {
+        // Open on Setup until the Azure connection is saved.
+        if (!event.detail.connected && !this.setupChecked) {
+            this.activeTab = 'setup';
+        }
+        this.setupChecked = true;
     }
 
     // ------------------------------------------------------------ backups

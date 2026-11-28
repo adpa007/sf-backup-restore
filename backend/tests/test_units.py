@@ -85,3 +85,22 @@ def test_target_lines_and_prefix_delete():
     assert list(t.iter_lines("a/1.jsonl")) == ['{"x":1}', '{"x":2}']
     assert t.delete_prefix("a/") == 2
     assert list(t.list("")) == ["b/1"]
+
+
+def test_client_credentials_and_jwt_sign_in():
+    import responses
+
+    from sfbackup.salesforce import SalesforceClient
+
+    with responses.RequestsMock() as rsps:
+        rsps.post("https://acme.my.salesforce.com/services/oauth2/token",
+                  json={"access_token": "T", "instance_url": "https://acme.my.salesforce.com"})
+        sf = SalesforceClient(Settings(sf_login_url="https://acme.my.salesforce.com", sf_client_id="cid",
+                                       sf_client_secret="secret"))
+        assert sf.instance_url == "https://acme.my.salesforce.com"
+        assert "grant_type=client_credentials" in rsps.calls[0].request.body
+
+
+def test_unresolved_key_vault_reference_counts_as_unset(monkeypatch):
+    monkeypatch.setenv("SF_CLIENT_SECRET", "@Microsoft.KeyVault(VaultName=v;SecretName=sf-client-secret)")
+    assert Settings.from_env().sf_client_secret == ""

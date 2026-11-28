@@ -7,6 +7,10 @@
         <apexClass>SFBackupConsoleController</apexClass>
         <enabled>true</enabled>
     </classAccesses>
+    <classAccesses>
+        <apexClass>SFBackupSetupController</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
     <externalCredentialPrincipalAccesses>
         <enabled>true</enabled>
         <externalCredentialPrincipal>SFBackup_Azure-FunctionKey</externalCredentialPrincipal>

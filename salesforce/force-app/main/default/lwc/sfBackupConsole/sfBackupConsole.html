@@ -209,6 +209,13 @@
                 </div>
             </lightning-tab>
 
+            <!-- ============================== SETUP ============================== -->
+            <lightning-tab label="Setup" value="setup" onactive={handleTabActive}>
+                <div class="step-panel">
+                    <c-sf-backup-setup onstatuschange={handleSetupStatus}></c-sf-backup-setup>
+                </div>
+            </lightning-tab>
+
             <!-- ============================== HISTORY ============================== -->
             <lightning-tab label="Restore history" value="history" onactive={handleTabActive}>
                 <div class="step-panel">

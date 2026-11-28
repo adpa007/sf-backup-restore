@@ -36,20 +36,22 @@ class SalesforceClient:
     # ------------------------------------------------------------------ auth
     def _authenticate(self) -> None:
         s = self.settings
-        if not (s.sf_client_id and s.sf_username and s.sf_private_key):
-            raise SalesforceError("Salesforce JWT settings are incomplete (SF_CLIENT_ID, SF_USERNAME, SF_PRIVATE_KEY)")
-        claims = {
-            "iss": s.sf_client_id,
-            "sub": s.sf_username,
-            "aud": s.sf_login_url,
-            "exp": int(time.time()) + 180,
-        }
-        assertion = jwt.encode(claims, s.sf_private_key, algorithm="RS256")
-        resp = self.session.post(
-            f"{s.sf_login_url}/services/oauth2/token",
-            data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion},
-            timeout=60,
-        )
+        if s.sf_client_secret:
+            # Client credentials flow: the External Client App runs as its configured integration user.
+            # Salesforce requires the org's My Domain URL here, not login/test.salesforce.com.
+            if not s.sf_client_id:
+                raise SalesforceError("SF_CLIENT_ID is required with SF_CLIENT_SECRET")
+            data = {"grant_type": "client_credentials", "client_id": s.sf_client_id,
+                    "client_secret": s.sf_client_secret}
+        else:
+            if not (s.sf_client_id and s.sf_username and s.sf_private_key):
+                raise SalesforceError("Set SF_CLIENT_ID with SF_CLIENT_SECRET (client credentials), "
+                                      "or SF_CLIENT_ID, SF_USERNAME and SF_PRIVATE_KEY (JWT bearer)")
+            claims = {"iss": s.sf_client_id, "sub": s.sf_username, "aud": s.sf_login_url,
+                      "exp": int(time.time()) + 180}
+            data = {"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                    "assertion": jwt.encode(claims, s.sf_private_key, algorithm="RS256")}
+        resp = self.session.post(f"{s.sf_login_url}/services/oauth2/token", data=data, timeout=60)
         if resp.status_code != 200:
             raise SalesforceError(f"Salesforce authentication failed: {resp.text}", resp.status_code, resp.text)
         body = resp.json()

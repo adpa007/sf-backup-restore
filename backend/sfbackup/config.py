@@ -36,6 +36,11 @@ def _csv(value: str | None) -> list[str]:
     return [v.strip() for v in (value or "").split(",") if v.strip()]
 
 
+def _secret(value: str | None) -> str:
+    """An unresolved Key Vault reference (secret not set) counts as empty."""
+    return "" if not value or value.startswith("@Microsoft.KeyVault(") else value
+
+
 def _int(name: str, default: int) -> int:
     return int(_env(name, str(default)))
 
@@ -47,6 +52,7 @@ class Settings:
     sf_client_id: str = ""
     sf_username: str = ""
     sf_private_key: str = ""
+    sf_client_secret: str = ""  # set for the client credentials flow instead of a private key
     sf_api_version: str = "64.0"
 
     # Storage target: "blob" or "sharepoint"
@@ -86,7 +92,8 @@ class Settings:
             sf_login_url=_env("SF_LOGIN_URL", "https://login.salesforce.com").rstrip("/"),
             sf_client_id=_env("SF_CLIENT_ID", ""),
             sf_username=_env("SF_USERNAME", ""),
-            sf_private_key=(_env("SF_PRIVATE_KEY", "") or "").replace("\\n", "\n"),
+            sf_private_key=_secret(_env("SF_PRIVATE_KEY", "")).replace("\\n", "\n"),
+            sf_client_secret=_secret(_env("SF_CLIENT_SECRET", "")),
             sf_api_version=_env("SF_API_VERSION", "64.0"),
             target=_env("SFB_TARGET", "blob").lower(),
             blob_account_url=_env("SFB_BLOB_ACCOUNT_URL"),

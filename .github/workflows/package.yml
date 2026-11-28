@@ -1,0 +1,39 @@
+name: Package
+
+# Keeps the files behind the "Deploy to Azure" button current: dist/function-app.zip (app code)
+# and infra/azuredeploy.json (ARM template compiled from main.bicep).
+on:
+  push:
+    branches: [main]
+    paths: ["backend/**", "infra/main.bicep"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: package
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test
+        working-directory: backend
+        run: pip install -r requirements-dev.txt && pytest -q
+      - name: Build package and template
+        run: |
+          bash scripts/build-package.sh
+          az bicep install
+          az bicep build --file infra/main.bicep --outfile infra/azuredeploy.json
+      - name: Commit if changed
+        run: |
+          git config user.name "package-bot"
+          git config user.email "package-bot@users.noreply.github.com"
+          git add dist/function-app.zip infra/azuredeploy.json
+          if git diff --cached --quiet; then echo "Nothing changed."; else
+            git commit -m "Update deploy package [skip ci]" && git push
+          fi

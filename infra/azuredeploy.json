@@ -1,0 +1,581 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890",
+      "templateHash": "13550109272375748738"
+    }
+  },
+  "parameters": {
+    "prefix": {
+      "type": "string",
+      "defaultValue": "sfbackup",
+      "minLength": 3,
+      "maxLength": 10,
+      "metadata": {
+        "description": "Short name used to build resource names (lowercase letters and digits, 3-10 characters)."
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]"
+    },
+    "sfLoginUrl": {
+      "type": "string",
+      "metadata": {
+        "description": "Your Salesforce My Domain URL, e.g. https://acme.my.salesforce.com (sandbox: https://acme--dev.sandbox.my.salesforce.com). In Salesforce: Setup > My Domain."
+      }
+    },
+    "sfClientId": {
+      "type": "string",
+      "metadata": {
+        "description": "Consumer key of the External Client App (Setup > External Client App Manager > your app > OAuth Settings)."
+      }
+    },
+    "sfClientSecret": {
+      "type": "securestring",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Consumer secret of the same app (client credentials flow). Stored only in Key Vault. Leave empty if you use a certificate (JWT) instead."
+      }
+    },
+    "sfUsername": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "JWT only: username of the integration user. Leave empty with the client credentials flow."
+      }
+    },
+    "sfPrivateKey": {
+      "type": "securestring",
+      "defaultValue": "",
+      "metadata": {
+        "description": "JWT only: PEM private key matching the certificate in the connected app. Leave empty with the client credentials flow."
+      }
+    },
+    "sfApiVersion": {
+      "type": "string",
+      "defaultValue": "64.0"
+    },
+    "backupSchedule": {
+      "type": "string",
+      "defaultValue": "0 30 20 * * *",
+      "metadata": {
+        "description": "Daily backup time as an NCRONTAB expression in UTC. Default 20:30 UTC = 02:00 IST."
+      }
+    },
+    "retentionDays": {
+      "type": "int",
+      "defaultValue": 30,
+      "metadata": {
+        "description": "Days of backups to keep."
+      }
+    },
+    "fullBackupWeekday": {
+      "type": "int",
+      "defaultValue": 6,
+      "minValue": 0,
+      "maxValue": 6,
+      "metadata": {
+        "description": "Day of the week for the weekly full backup: 0 = Monday ... 6 = Sunday."
+      }
+    },
+    "target": {
+      "type": "string",
+      "defaultValue": "blob",
+      "allowedValues": [
+        "blob",
+        "sharepoint"
+      ]
+    },
+    "spTenantId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "SharePoint only: Entra tenant, app and drive. The app needs Graph Sites.Selected with write access to the site."
+      }
+    },
+    "spClientId": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "spClientSecret": {
+      "type": "securestring",
+      "defaultValue": ""
+    },
+    "spDriveId": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "spRootFolder": {
+      "type": "string",
+      "defaultValue": "SalesforceBackup"
+    },
+    "monthlyBudget": {
+      "type": "int",
+      "defaultValue": 10,
+      "metadata": {
+        "description": "Monthly budget for this resource group in your billing currency. 0 skips the budget."
+      }
+    },
+    "packageUri": {
+      "type": "string",
+      "defaultValue": "https://raw.githubusercontent.com/adpa007/sf-backup-restore/main/dist/function-app.zip",
+      "metadata": {
+        "description": "Zip of the function app code. Leave the default to install the latest published version; empty skips code deployment."
+      }
+    },
+    "budgetEmail": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Email address for budget alerts."
+      }
+    },
+    "budgetStartDate": {
+      "type": "string",
+      "defaultValue": "[utcNow('yyyy-MM-01')]",
+      "metadata": {
+        "description": "First day of the current month, yyyy-MM-01 (budgets must start on the 1st)."
+      }
+    }
+  },
+  "variables": {
+    "suffix": "[uniqueString(resourceGroup().id)]",
+    "storageName": "[toLower(take(format('{0}{1}', parameters('prefix'), variables('suffix')), 24))]",
+    "appName": "[format('{0}-func-{1}', parameters('prefix'), variables('suffix'))]",
+    "kvName": "[take(format('{0}-kv-{1}', parameters('prefix'), variables('suffix')), 24)]",
+    "deployContainer": "app-package",
+    "backupContainer": "backups",
+    "roles": {
+      "blobOwner": "b7e6dc6d-f1e8-4753-8033-0f276bb0955b",
+      "queueContributor": "974c5e8b-45b9-4653-ba55-5f855dd0fb88",
+      "tableContributor": "0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3",
+      "kvSecretsUser": "4633458b-17de-408a-b874-0445c86b69e6"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Storage/storageAccounts",
+      "apiVersion": "2023-05-01",
+      "name": "[variables('storageName')]",
+      "location": "[parameters('location')]",
+      "kind": "StorageV2",
+      "sku": {
+        "name": "Standard_LRS"
+      },
+      "properties": {
+        "minimumTlsVersion": "TLS1_2",
+        "allowBlobPublicAccess": false,
+        "allowSharedKeyAccess": false,
+        "supportsHttpsTrafficOnly": true,
+        "accessTier": "Hot"
+      }
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/blobServices",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}', variables('storageName'), 'default')]",
+      "properties": {
+        "deleteRetentionPolicy": {
+          "enabled": true,
+          "days": 14
+        },
+        "containerDeleteRetentionPolicy": {
+          "enabled": true,
+          "days": 14
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}/{2}', variables('storageName'), 'default', variables('backupContainer'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices', variables('storageName'), 'default')]"
+      ]
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}/{2}', variables('storageName'), 'default', variables('deployContainer'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices', variables('storageName'), 'default')]"
+      ]
+    },
+    {
+      "type": "Microsoft.Storage/storageAccounts/managementPolicies",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}', variables('storageName'), 'default')]",
+      "properties": {
+        "policy": {
+          "rules": [
+            {
+              "name": "cool-old-backups",
+              "enabled": true,
+              "type": "Lifecycle",
+              "definition": {
+                "filters": {
+                  "blobTypes": [
+                    "blockBlob"
+                  ],
+                  "prefixMatch": [
+                    "[format('{0}/data/', variables('backupContainer'))]",
+                    "[format('{0}/files/', variables('backupContainer'))]"
+                  ]
+                },
+                "actions": {
+                  "baseBlob": {
+                    "tierToCool": {
+                      "daysAfterModificationGreaterThan": 30
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces",
+      "apiVersion": "2023-09-01",
+      "name": "[format('{0}-logs-{1}', parameters('prefix'), variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "sku": {
+          "name": "PerGB2018"
+        },
+        "retentionInDays": 30,
+        "workspaceCapping": {
+          "dailyQuotaGb": 1
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Insights/components",
+      "apiVersion": "2020-02-02",
+      "name": "[format('{0}-ai-{1}', parameters('prefix'), variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "kind": "web",
+      "properties": {
+        "Application_Type": "web",
+        "WorkspaceResourceId": "[resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs-{1}', parameters('prefix'), variables('suffix')))]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs-{1}', parameters('prefix'), variables('suffix')))]"
+      ]
+    },
+    {
+      "type": "Microsoft.KeyVault/vaults",
+      "apiVersion": "2023-07-01",
+      "name": "[variables('kvName')]",
+      "location": "[parameters('location')]",
+      "properties": {
+        "tenantId": "[subscription().tenantId]",
+        "sku": {
+          "family": "A",
+          "name": "standard"
+        },
+        "enableRbacAuthorization": true,
+        "enableSoftDelete": true,
+        "softDeleteRetentionInDays": 7
+      }
+    },
+    {
+      "condition": "[not(empty(parameters('sfPrivateKey')))]",
+      "type": "Microsoft.KeyVault/vaults/secrets",
+      "apiVersion": "2023-07-01",
+      "name": "[format('{0}/{1}', variables('kvName'), 'sf-private-key')]",
+      "properties": {
+        "value": "[parameters('sfPrivateKey')]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('kvName'))]"
+      ]
+    },
+    {
+      "condition": "[not(empty(parameters('sfClientSecret')))]",
+      "type": "Microsoft.KeyVault/vaults/secrets",
+      "apiVersion": "2023-07-01",
+      "name": "[format('{0}/{1}', variables('kvName'), 'sf-client-secret')]",
+      "properties": {
+        "value": "[parameters('sfClientSecret')]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('kvName'))]"
+      ]
+    },
+    {
+      "condition": "[not(empty(parameters('spClientSecret')))]",
+      "type": "Microsoft.KeyVault/vaults/secrets",
+      "apiVersion": "2023-07-01",
+      "name": "[format('{0}/{1}', variables('kvName'), 'sp-client-secret')]",
+      "properties": {
+        "value": "[parameters('spClientSecret')]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.KeyVault/vaults', variables('kvName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Web/serverfarms",
+      "apiVersion": "2024-04-01",
+      "name": "[format('{0}-plan-{1}', parameters('prefix'), variables('suffix'))]",
+      "location": "[parameters('location')]",
+      "kind": "functionapp",
+      "sku": {
+        "tier": "FlexConsumption",
+        "name": "FC1"
+      },
+      "properties": {
+        "reserved": true
+      }
+    },
+    {
+      "type": "Microsoft.Web/sites",
+      "apiVersion": "2024-04-01",
+      "name": "[variables('appName')]",
+      "location": "[parameters('location')]",
+      "kind": "functionapp,linux",
+      "identity": {
+        "type": "SystemAssigned"
+      },
+      "properties": {
+        "serverFarmId": "[resourceId('Microsoft.Web/serverfarms', format('{0}-plan-{1}', parameters('prefix'), variables('suffix')))]",
+        "httpsOnly": true,
+        "siteConfig": {
+          "minTlsVersion": "1.2",
+          "appSettings": [
+            {
+              "name": "AzureWebJobsStorage__accountName",
+              "value": "[variables('storageName')]"
+            },
+            {
+              "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
+              "value": "[reference(resourceId('Microsoft.Insights/components', format('{0}-ai-{1}', parameters('prefix'), variables('suffix'))), '2020-02-02').ConnectionString]"
+            },
+            {
+              "name": "BACKUP_SCHEDULE",
+              "value": "[parameters('backupSchedule')]"
+            },
+            {
+              "name": "SF_LOGIN_URL",
+              "value": "[parameters('sfLoginUrl')]"
+            },
+            {
+              "name": "SF_CLIENT_ID",
+              "value": "[parameters('sfClientId')]"
+            },
+            {
+              "name": "SF_USERNAME",
+              "value": "[parameters('sfUsername')]"
+            },
+            {
+              "name": "SF_PRIVATE_KEY",
+              "value": "[format('@Microsoft.KeyVault(VaultName={0};SecretName=sf-private-key)', variables('kvName'))]"
+            },
+            {
+              "name": "SF_CLIENT_SECRET",
+              "value": "[format('@Microsoft.KeyVault(VaultName={0};SecretName=sf-client-secret)', variables('kvName'))]"
+            },
+            {
+              "name": "SF_API_VERSION",
+              "value": "[parameters('sfApiVersion')]"
+            },
+            {
+              "name": "SFB_TARGET",
+              "value": "[parameters('target')]"
+            },
+            {
+              "name": "SFB_BLOB_ACCOUNT_URL",
+              "value": "[reference(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), '2023-05-01').primaryEndpoints.blob]"
+            },
+            {
+              "name": "SFB_TABLE_ACCOUNT_URL",
+              "value": "[reference(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), '2023-05-01').primaryEndpoints.table]"
+            },
+            {
+              "name": "SFB_BLOB_CONTAINER",
+              "value": "[variables('backupContainer')]"
+            },
+            {
+              "name": "SFB_RETENTION_DAYS",
+              "value": "[string(parameters('retentionDays'))]"
+            },
+            {
+              "name": "SFB_FULL_BACKUP_WEEKDAY",
+              "value": "[string(parameters('fullBackupWeekday'))]"
+            },
+            {
+              "name": "SP_TENANT_ID",
+              "value": "[parameters('spTenantId')]"
+            },
+            {
+              "name": "SP_CLIENT_ID",
+              "value": "[parameters('spClientId')]"
+            },
+            {
+              "name": "SP_CLIENT_SECRET",
+              "value": "[format('@Microsoft.KeyVault(VaultName={0};SecretName=sp-client-secret)', variables('kvName'))]"
+            },
+            {
+              "name": "SP_DRIVE_ID",
+              "value": "[parameters('spDriveId')]"
+            },
+            {
+              "name": "SP_ROOT_FOLDER",
+              "value": "[parameters('spRootFolder')]"
+            }
+          ]
+        },
+        "functionAppConfig": {
+          "deployment": {
+            "storage": {
+              "type": "blobContainer",
+              "value": "[format('{0}{1}', reference(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), '2023-05-01').primaryEndpoints.blob, variables('deployContainer'))]",
+              "authentication": {
+                "type": "SystemAssignedIdentity"
+              }
+            }
+          },
+          "scaleAndConcurrency": {
+            "maximumInstanceCount": 40,
+            "instanceMemoryMB": 2048
+          },
+          "runtime": {
+            "name": "python",
+            "version": "3.11"
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Insights/components', format('{0}-ai-{1}', parameters('prefix'), variables('suffix')))]",
+        "[resourceId('Microsoft.Web/serverfarms', format('{0}-plan-{1}', parameters('prefix'), variables('suffix')))]",
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults', variables('kvName'))]"
+      ]
+    },
+    {
+      "copy": {
+        "name": "storageRoles",
+        "count": "[length(createArray('blobOwner', 'queueContributor', 'tableContributor'))]"
+      },
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]",
+      "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('storageName')), resourceId('Microsoft.Web/sites', variables('appName')), variables('roles')[createArray('blobOwner', 'queueContributor', 'tableContributor')[copyIndex()]])]",
+      "properties": {
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('appName')), '2024-04-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal",
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles')[createArray('blobOwner', 'queueContributor', 'tableContributor')[copyIndex()]])]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/sites', variables('appName'))]",
+        "[resourceId('Microsoft.Storage/storageAccounts', variables('storageName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[resourceId('Microsoft.KeyVault/vaults', variables('kvName'))]",
+      "name": "[guid(resourceId('Microsoft.KeyVault/vaults', variables('kvName')), resourceId('Microsoft.Web/sites', variables('appName')), variables('roles').kvSecretsUser)]",
+      "properties": {
+        "principalId": "[reference(resourceId('Microsoft.Web/sites', variables('appName')), '2024-04-01', 'full').identity.principalId]",
+        "principalType": "ServicePrincipal",
+        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('roles').kvSecretsUser)]"
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/sites', variables('appName'))]",
+        "[resourceId('Microsoft.KeyVault/vaults', variables('kvName'))]"
+      ]
+    },
+    {
+      "condition": "[not(empty(parameters('packageUri')))]",
+      "type": "Microsoft.Web/sites/extensions",
+      "apiVersion": "2024-04-01",
+      "name": "[format('{0}/{1}', variables('appName'), 'onedeploy')]",
+      "properties": {
+        "packageUri": "[parameters('packageUri')]",
+        "remoteBuild": true
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Web/sites', variables('appName'))]",
+        "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', variables('storageName'), 'default', variables('deployContainer'))]",
+        "storageRoles",
+        "[extensionResourceId(resourceId('Microsoft.KeyVault/vaults', variables('kvName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.KeyVault/vaults', variables('kvName')), resourceId('Microsoft.Web/sites', variables('appName')), variables('roles').kvSecretsUser))]"
+      ]
+    },
+    {
+      "condition": "[and(greater(parameters('monthlyBudget'), 0), not(empty(parameters('budgetEmail'))))]",
+      "type": "Microsoft.Consumption/budgets",
+      "apiVersion": "2023-11-01",
+      "name": "[format('{0}-monthly-budget', parameters('prefix'))]",
+      "properties": {
+        "category": "Cost",
+        "amount": "[parameters('monthlyBudget')]",
+        "timeGrain": "Monthly",
+        "timePeriod": {
+          "startDate": "[parameters('budgetStartDate')]"
+        },
+        "notifications": {
+          "actual80": {
+            "enabled": true,
+            "operator": "GreaterThan",
+            "threshold": 80,
+            "contactEmails": [
+              "[parameters('budgetEmail')]"
+            ],
+            "thresholdType": "Actual"
+          },
+          "forecast100": {
+            "enabled": true,
+            "operator": "GreaterThan",
+            "threshold": 100,
+            "contactEmails": [
+              "[parameters('budgetEmail')]"
+            ],
+            "thresholdType": "Forecasted"
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "functionAppName": {
+      "type": "string",
+      "value": "[variables('appName')]"
+    },
+    "functionAppUrl": {
+      "type": "string",
+      "value": "[format('https://{0}', reference(resourceId('Microsoft.Web/sites', variables('appName')), '2024-04-01').defaultHostName)]"
+    },
+    "storageAccountName": {
+      "type": "string",
+      "value": "[variables('storageName')]"
+    },
+    "keyVaultName": {
+      "type": "string",
+      "value": "[variables('kvName')]"
+    },
+    "appInsightsName": {
+      "type": "string",
+      "value": "[format('{0}-ai-{1}', parameters('prefix'), variables('suffix'))]"
+    },
+    "functionKeysPage": {
+      "type": "string",
+      "metadata": {
+        "description": "Open this, copy the \"default\" key, and paste it into Salesforce: Backup Console > Setup."
+      },
+      "value": "[format('{0}/#@{1}/resource{2}/appkeys', environment().portal, tenant().tenantId, resourceId('Microsoft.Web/sites', variables('appName')))]"
+    }
+  }
+}

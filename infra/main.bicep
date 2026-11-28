@@ -9,17 +9,21 @@ param prefix string = 'sfbackup'
 
 param location string = resourceGroup().location
 
-@description('Salesforce login URL: https://login.salesforce.com, https://test.salesforce.com, or your My Domain URL.')
-param sfLoginUrl string = 'https://login.salesforce.com'
+@description('Your Salesforce My Domain URL, e.g. https://acme.my.salesforce.com (sandbox: https://acme--dev.sandbox.my.salesforce.com). In Salesforce: Setup > My Domain.')
+param sfLoginUrl string
 
-@description('Consumer key of the Salesforce connected app (JWT bearer flow).')
+@description('Consumer key of the External Client App (Setup > External Client App Manager > your app > OAuth Settings).')
 param sfClientId string
 
-@description('Username of the Salesforce integration user.')
-param sfUsername string
+@secure()
+@description('Consumer secret of the same app (client credentials flow). Stored only in Key Vault. Leave empty if you use a certificate (JWT) instead.')
+param sfClientSecret string = ''
+
+@description('JWT only: username of the integration user. Leave empty with the client credentials flow.')
+param sfUsername string = ''
 
 @secure()
-@description('PEM private key matching the certificate uploaded to the connected app. Leave empty to set it later in Key Vault (secret "sf-private-key").')
+@description('JWT only: PEM private key matching the certificate in the connected app. Leave empty with the client credentials flow.')
 param sfPrivateKey string = ''
 
 param sfApiVersion string = '64.0'
@@ -48,6 +52,9 @@ param spRootFolder string = 'SalesforceBackup'
 
 @description('Monthly budget for this resource group in your billing currency. 0 skips the budget.')
 param monthlyBudget int = 10
+
+@description('Zip of the function app code. Leave the default to install the latest published version; empty skips code deployment.')
+param packageUri string = 'https://raw.githubusercontent.com/adpa007/sf-backup-restore/main/dist/function-app.zip'
 
 @description('Email address for budget alerts.')
 param budgetEmail string = ''
@@ -157,6 +164,12 @@ resource sfKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty
   properties: { value: sfPrivateKey }
 }
 
+resource sfClientSecretValue 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(sfClientSecret)) {
+  parent: vault
+  name: 'sf-client-secret'
+  properties: { value: sfClientSecret }
+}
+
 resource spSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(spClientSecret)) {
   parent: vault
   name: 'sp-client-secret'
@@ -190,6 +203,7 @@ resource app 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'SF_CLIENT_ID', value: sfClientId }
         { name: 'SF_USERNAME', value: sfUsername }
         { name: 'SF_PRIVATE_KEY', value: '@Microsoft.KeyVault(VaultName=${vault.name};SecretName=sf-private-key)' }
+        { name: 'SF_CLIENT_SECRET', value: '@Microsoft.KeyVault(VaultName=${vault.name};SecretName=sf-client-secret)' }
         { name: 'SF_API_VERSION', value: sfApiVersion }
         { name: 'SFB_TARGET', value: target }
         { name: 'SFB_BLOB_ACCOUNT_URL', value: storage.properties.primaryEndpoints.blob }
@@ -246,6 +260,19 @@ resource vaultRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
+// -------------------------------------------------------- code deployment
+// Installs the app code from a zip (Flex Consumption "OneDeploy"); Azure installs the Python packages.
+resource code 'Microsoft.Web/sites/extensions@2024-04-01' = if (!empty(packageUri)) {
+  parent: app
+  name: 'onedeploy'
+  #disable-next-line BCP187
+  properties: {
+    packageUri: packageUri
+    remoteBuild: true
+  }
+  dependsOn: [storageRoles, vaultRole, packageContainer]
+}
+
 // ------------------------------------------------------------------ budget
 resource budget 'Microsoft.Consumption/budgets@2023-11-01' = if (monthlyBudget > 0 && !empty(budgetEmail)) {
   name: '${prefix}-monthly-budget'
@@ -266,3 +293,5 @@ output functionAppUrl string = 'https://${app.properties.defaultHostName}'
 output storageAccountName string = storage.name
 output keyVaultName string = vault.name
 output appInsightsName string = insights.name
+@description('Open this, copy the "default" key, and paste it into Salesforce: Backup Console > Setup.')
+output functionKeysPage string = '${environment().portal}/#@${tenant().tenantId}/resource${app.id}/appkeys'

@@ -3,7 +3,7 @@ using 'main.bicep'
 // Fill these in, then deploy:
 //   az deployment group create -g rg-sfbackup -f infra/main.bicep -p infra/main.bicepparam
 param prefix = 'sfbackup'
-param sfLoginUrl = 'https://login.salesforce.com'
+param sfLoginUrl = 'https://<your-domain>.my.salesforce.com'
 param sfClientId = '<connected app consumer key>'
 param sfUsername = '<integration user username>'
 param target = 'blob'
