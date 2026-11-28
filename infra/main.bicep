@@ -28,8 +28,8 @@ param sfPrivateKey string = ''
 
 param sfApiVersion string = '64.0'
 
-@description('Daily backup time as an NCRONTAB expression in UTC. Default 20:30 UTC = 02:00 IST.')
-param backupSchedule string = '0 30 20 * * *'
+@description('How often the scheduler checks the Backup Policy in Salesforce (NCRONTAB). The policy sets the actual backup time.')
+param backupSchedule string = '0 */15 * * * *'
 
 @description('Days of backups to keep.')
 param retentionDays int = 30

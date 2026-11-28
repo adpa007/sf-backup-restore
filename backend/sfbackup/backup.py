@@ -8,7 +8,8 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from . import paths
+from . import paths, sfstatus
+from .policy import apply_policy, load_policy
 from .schema import build_soql, is_backup_candidate, object_schema
 from .services import Services
 
@@ -42,9 +43,14 @@ def last_full_run(svc: Services) -> dict | None:
 
 
 # ------------------------------------------------------------------ plan
+def effective_settings(svc: Services):
+    """App settings with the Salesforce backup policy laid over them."""
+    return apply_policy(svc.settings, load_policy(svc.sf))
+
+
 def plan_backup(svc: Services, now: datetime, request: dict | None = None) -> dict:
     request = request or {}
-    s = svc.settings
+    s = effective_settings(svc)
     until_dt = (now - timedelta(minutes=2)).replace(microsecond=0)
     run_id = make_run_id(until_dt)
     until = fmt_soql_dt(until_dt)
@@ -100,9 +106,19 @@ def plan_backup(svc: Services, now: datetime, request: dict | None = None) -> di
     svc.store.upsert("runs", "run", run_id, {
         "type": run_type, "status": "Running", "until": until, "started": fmt_soql_dt(now),
         "object_count": len(objects), "skipped_objects": skipped[:50],
+        "instance_id": request.get("instance_id"), "trigger": request.get("trigger", "Manual"),
+    })
+    svc.target.put_json(paths.plan(run_id), {"objects": [o["name"] for o in objects], "skipped": skipped})
+    sfstatus.upsert_run(svc.sf, run_id, {
+        "Type__c": run_type.title(), "Status__c": "Running", "Started__c": fmt_soql_dt(now),
+        "Objects_Total__c": len(objects), "Objects_Done__c": 0, "Objects_Failed__c": 0,
+        "Instance_Id__c": request.get("instance_id"), "Triggered_By__c": request.get("trigger", "Manual"),
+        "Message__c": f"Backing up {len(objects)} objects" + (f"; {len(skipped)} skipped" if skipped else ""),
     })
     return {"run_id": run_id, "type": run_type, "until": until, "objects": objects,
-            "files": s.backup_files or s.backup_attachments, "files_since": files_since, "skipped": skipped}
+            "files": s.backup_files or s.backup_attachments, "files_since": files_since, "skipped": skipped,
+            "parallel": s.parallel_objects, "parallel_files": s.parallel_file_chunks,
+            "retention_days": s.retention_days}
 
 
 # --------------------------------------------------------- object data
@@ -133,6 +149,34 @@ def copy_query_page(svc: Services, run_id: str, obj: str, job_id: str, locator: 
     return {"next": page.next_locator, "records": page.records, "bytes": written}
 
 
+def record_object_result(svc: Services, run_id: str, result: dict) -> None:
+    """Store one object's outcome as soon as it finishes, for the live progress screen."""
+    svc.store.upsert("runobjects", run_id, result["object"], {
+        "status": result.get("status"), "records": result.get("records", 0), "parts": result.get("parts", 0),
+        "error": (result.get("error") or "")[:1000] or None, "finished": fmt_soql_dt(datetime.now(timezone.utc)),
+    })
+
+
+def report_progress(svc: Services, run_id: str, done: int, failed: int, phase: str) -> None:
+    sfstatus.upsert_run(svc.sf, run_id, {"Objects_Done__c": done, "Objects_Failed__c": failed,
+                                         "Message__c": phase})
+
+
+def run_objects(svc: Services, run_id: str) -> dict:
+    """Every object in a run with its state: queued, ok or failed (for the progress screen)."""
+    plan = svc.target.get_json(paths.plan(run_id)) if svc.target.exists(paths.plan(run_id)) else {"objects": []}
+    done = {r["RowKey"]: r for r in svc.store.query("runobjects", run_id)}
+    rows = []
+    for name in plan["objects"]:
+        r = done.get(name)
+        rows.append({"object": name, "status": r.get("status") if r else "queued",
+                     "records": (r or {}).get("records", 0), "error": (r or {}).get("error"),
+                     "finished": (r or {}).get("finished")})
+    run = svc.store.get("runs", "run", run_id) or {}
+    return {"run_id": run_id, "status": run.get("status"), "type": run.get("type"), "started": run.get("started"),
+            "finished": run.get("finished"), "objects": rows, "skipped": plan.get("skipped", [])}
+
+
 # ---------------------------------------------------------------- files
 CV_FIELDS = ["Id", "ContentDocumentId", "VersionNumber", "Title", "PathOnClient", "FileExtension",
              "ContentSize", "Checksum", "CreatedDate"]
@@ -140,7 +184,7 @@ ATT_FIELDS = ["Id", "ParentId", "Name", "ContentType", "BodyLength", "SystemMods
 
 
 def list_files(svc: Services, run_id: str, since: str | None, until: str) -> dict:
-    s = svc.settings
+    s = effective_settings(svc)
     items: list[dict] = []
     if s.backup_files:
         where = f"CreatedDate <= {until}" + (f" AND CreatedDate > {since}" if since else "")
@@ -266,18 +310,34 @@ def finalize_backup(svc: Services, plan: dict, object_results: list[dict], file_
         "failed_objects": [r["object"] for r in failed][:50],
     })
     svc.target.delete_prefix(paths.work_prefix(run_id))
-    removed = apply_retention(svc, now)
+    removed = apply_retention(svc, now, plan.get("retention_days"))
+    files = file_result or {}
+    message = (f"{len(ok)} objects backed up, {len(failed)} failed, "
+               f"{sum(r.get('records', 0) for r in ok):,} records; files: {files.get('copied', 0)} copied, "
+               f"{files.get('failed', 0)} failed.")
+    if plan.get("cancelled"):
+        status = "Cancelled"
+        message = "Cancelled by a user. " + message
+        svc.store.upsert("runs", "run", run_id, {"status": status})
+    sfstatus.upsert_run(svc.sf, run_id, {
+        "Status__c": status, "Finished__c": fmt_soql_dt(now), "Objects_Done__c": len(object_results),
+        "Objects_Failed__c": len(failed), "Records__c": sum(r.get("records", 0) for r in ok),
+        "Files_Copied__c": files.get("copied", 0), "Files_Failed__c": files.get("failed", 0),
+        "Bytes_Written__c": files.get("bytes", 0), "Message__c": message[:32000],
+    })
+    sfstatus.record_failures(svc.sf, run_id, failed)
     return {"run_id": run_id, "status": status, "objects_ok": len(ok), "objects_failed": len(failed),
             "records": sum(r.get("records", 0) for r in ok), "retention_removed": removed}
 
 
-def apply_retention(svc: Services, now: datetime) -> list[str]:
+def apply_retention(svc: Services, now: datetime, retention_days: int | None = None) -> list[str]:
     """Delete runs older than the retention window, keeping the full backup the oldest kept run builds on."""
+    retention_days = retention_days or svc.settings.retention_days
     runs = list_runs(svc, statuses=None)
     finished = [r for r in runs if r.get("status") in OK_STATUSES]
     if not finished:
         return []
-    cutoff = make_run_id(now - timedelta(days=svc.settings.retention_days))
+    cutoff = make_run_id(now - timedelta(days=retention_days))
     kept = [r for r in finished if r["RowKey"] >= cutoff] or [finished[-1]]
     oldest_kept = kept[0]["RowKey"]
     base_fulls = [r for r in finished if r.get("type") == "FULL" and r["RowKey"] <= oldest_kept]

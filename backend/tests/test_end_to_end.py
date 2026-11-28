@@ -201,3 +201,18 @@ def test_large_id_lists_stay_out_of_table_rows(env):
                                               "filter": {"ids": ids}})
     assert summary["objects"][0]["total"] == 1
     assert svc.target.get_json(f"restore/{job_id}/request.json")["filter"]["ids"][0] == acme
+
+
+def test_runs_are_reported_to_salesforce_and_policy_selects_objects(env):
+    org, svc = env
+    seed(org)
+    org.policy = {"Id": "a0P1", "Object_Mode__c": "Selected", "Retention_Days__c": 10, "Backup_Files__c": False}
+    org.policy_objects = [{"Object_Name__c": "Account", "Include__c": True}]
+    result = local.run_backup(svc, now=T0)
+    assert result["objects_ok"] == 1  # only Account, as the policy says
+    run_id = backup.list_runs(svc)[-1]["RowKey"]
+    reported = org.runs[run_id]
+    assert reported["Status__c"] == "Completed" and reported["Objects_Total__c"] == 1
+    assert reported["Records__c"] == 2 and reported["Files_Copied__c"] == 0  # files off in the policy
+    live = backup.run_objects(svc, run_id)
+    assert [o["object"] for o in live["objects"]] == ["Account"]

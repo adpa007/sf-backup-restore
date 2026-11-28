@@ -14,7 +14,9 @@ from datetime import datetime, timedelta, timezone
 import azure.durable_functions as df
 import azure.functions as func
 
-from sfbackup import backup, restore
+from sfbackup import backup, restore, schedule
+from sfbackup.policy import load_policy
+from sfbackup.schema import is_backup_candidate
 from sfbackup.services import get_services
 
 app = df.DFApp(http_auth_level=func.AuthLevel.FUNCTION)
@@ -42,15 +44,32 @@ def _now() -> datetime:
 
 
 # =============================================================== schedule
+DEFAULT_POLICY = {"Schedule_Type__c": "Daily", "Schedule_Hour__c": 2, "Schedule_Minute__c": 0,
+                  "Time_Zone__c": "Asia/Kolkata"}
+
+
+def _last_started(svc) -> datetime | None:
+    runs = backup.list_runs(svc, statuses=None)
+    if not runs:
+        return None
+    return backup.parse_run_id(runs[-1]["RowKey"])
+
+
 @app.timer_trigger(schedule="%BACKUP_SCHEDULE%", arg_name="timer", run_on_startup=False, use_monitor=True)
 @app.durable_client_input(client_name="client")
 async def scheduled_backup(timer: func.TimerRequest, client: df.DurableOrchestrationClient) -> None:
-    instance_id = f"backup-{_now():%Y%m%d}"
-    existing = await client.get_status(instance_id)
-    if existing and existing.runtime_status and existing.runtime_status.name in ("Running", "Pending"):
-        log.info("Backup %s is still running; skipping this trigger", instance_id)
+    """Ticks every 15 minutes; the Backup Policy in Salesforce decides whether a backup is due."""
+    svc = get_services()
+    policy = load_policy(svc.sf) or DEFAULT_POLICY
+    now = _now()
+    if not schedule.is_due(policy, now, _last_started(svc)):
         return
-    await client.start_new("backup_orchestrator", instance_id, {"type": "AUTO"})
+    slot = schedule.current_slot(policy, now)
+    instance_id = f"backup-{slot:%Y%m%dT%H%M}"
+    existing = await client.get_status(instance_id)
+    if existing and existing.runtime_status:
+        return  # this slot already has a run
+    await client.start_new("backup_orchestrator", instance_id, {"type": "AUTO", "trigger": "Schedule"})
 
 
 # ===================================================================== API
@@ -64,7 +83,8 @@ def health(req: func.HttpRequest) -> func.HttpResponse:
 async def start_backup(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
     body = req.get_json() if req.get_body() else {}
     instance_id = await client.start_new("backup_orchestrator", None, {
-        "type": (body.get("type") or "AUTO").upper(), "objects": body.get("objects")})
+        "type": (body.get("type") or "AUTO").upper(), "objects": body.get("objects"),
+        "trigger": "Manual"})
     return _json({"instanceId": instance_id}, 202)
 
 
@@ -89,6 +109,66 @@ def get_snapshot(req: func.HttpRequest) -> func.HttpResponse:
     if not svc.target.exists(paths.manifest(run_id)):
         return _json({"error": "Snapshot not found or still running"}, 404)
     return _json(svc.target.get_json(paths.manifest(run_id)))
+
+
+@app.route(route="status", methods=["GET"])
+@app.durable_client_input(client_name="client")
+async def status(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    """Home dashboard: schedule, next run, the run in progress (if any) and the last finished run."""
+    svc = get_services()
+    policy = load_policy(svc.sf)
+    effective = policy or DEFAULT_POLICY
+    nxt = schedule.next_slot(effective, _now())
+    runs = backup.list_runs(svc, statuses=None)
+    running = next((r for r in reversed(runs) if r.get("status") == "Running"), None)
+    finished = next((r for r in reversed(runs) if r.get("status") != "Running"), None)
+    return _json({
+        "policyFound": policy is not None,
+        "schedule": {k: effective.get(k) for k in ("Schedule_Type__c", "Schedule_Hour__c", "Schedule_Minute__c",
+                                                   "Schedule_Days__c", "Hourly_Interval__c", "Time_Zone__c")},
+        "nextRun": nxt.isoformat() if nxt else None,
+        "running": {"runId": running["RowKey"], "started": running.get("started"),
+                    "objects": running.get("object_count")} if running else None,
+        "lastRun": {"runId": finished["RowKey"], "status": finished.get("status"), "type": finished.get("type"),
+                    "records": finished.get("records", 0), "finished": finished.get("finished")} if finished else None,
+        "totalRuns": len(runs),
+    })
+
+
+@app.route(route="objects", methods=["GET"])
+def objects(req: func.HttpRequest) -> func.HttpResponse:
+    """Objects that can be backed up, with the record count from the last run, for the object picker."""
+    svc = get_services()
+    last = {}
+    runs = backup.list_runs(svc)
+    if runs:
+        last = {r["RowKey"]: r for r in svc.store.query("runobjects", runs[-1]["RowKey"])}
+    rows = []
+    for o in svc.sf.describe_global():
+        if not is_backup_candidate(o):
+            continue
+        name = o["name"]
+        info = last.get(name, {})
+        rows.append({"name": name, "label": o.get("label"), "custom": o.get("custom", False),
+                     "namespace": name.split("__")[0] if name.count("__") > 1 else None,
+                     "defaultIncluded": svc.settings.__class__().is_object_selected(name),
+                     "lastRecords": info.get("records"), "lastStatus": info.get("status")})
+    return _json(rows)
+
+
+@app.route(route="runs/{run_id}/objects", methods=["GET"])
+def run_object_status(req: func.HttpRequest) -> func.HttpResponse:
+    return _json(backup.run_objects(get_services(), req.route_params["run_id"]))
+
+
+@app.route(route="runs/{run_id}/cancel", methods=["POST"])
+@app.durable_client_input(client_name="client")
+async def cancel_run(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    run = get_services().store.get("runs", "run", req.route_params["run_id"])
+    if not run or run.get("status") != "Running" or not run.get("instance_id"):
+        return _json({"error": "That backup isn't running"}, 409)
+    await client.raise_event(run["instance_id"], "cancel", {"by": "user"})
+    return _json({"cancelRequested": True}, 202)
 
 
 @app.route(route="previews", methods=["POST"])
@@ -156,30 +236,67 @@ async def cancel_instance(req: func.HttpRequest, client: df.DurableOrchestration
 # =========================================================== orchestrators
 @app.orchestration_trigger(context_name="context")
 def backup_orchestrator(context: df.DurableOrchestrationContext):
-    request = context.get_input() or {}
+    result = yield from backup_flow(context)
+    return result
+
+
+def backup_flow(context: df.DurableOrchestrationContext):
+    """Plain generator behind backup_orchestrator. Keeps up to `parallel` objects running at once,
+    reports progress to Salesforce, and stops starting new objects when a cancel event arrives."""
+    request = dict(context.get_input() or {})
+    request["instance_id"] = context.instance_id
     plan = yield context.call_activity_with_retry("a_plan_backup", RETRY,
                                                    {"request": request, "now": context.current_utc_datetime.isoformat()})
-    context.set_custom_status({"phase": "data", "run_id": plan["run_id"], "type": plan["type"],
-                               "objects": len(plan["objects"]), "done": 0})
+    run_id = plan["run_id"]
+    total = len(plan["objects"])
+    context.set_custom_status({"phase": "data", "run_id": run_id, "type": plan["type"], "objects": total, "done": 0})
+    cancel = context.wait_for_external_event("cancel")
     par = max(1, int(plan.get("parallel", 4)))
-    results = []
-    objects = plan["objects"]
-    for i in range(0, len(objects), par):
-        batch = objects[i:i + par]
-        tasks = [context.call_sub_orchestrator(
-            "backup_object_orchestrator",
-            {"run_id": plan["run_id"], "object": o["name"], "since": o["since"], "until": plan["until"]},
-            f"{context.instance_id}:{o['name']}") for o in batch]
-        results.extend((yield context.task_all(tasks)))
-        context.set_custom_status({"phase": "data", "run_id": plan["run_id"], "type": plan["type"],
-                                   "objects": len(objects), "done": len(results)})
+    queue = list(plan["objects"])
+    pending: list = []
+    results: list = []
+    reported = 0
+
+    while queue or pending:
+        while queue and len(pending) < par and not cancel.is_completed:
+            o = queue.pop(0)
+            pending.append(context.call_sub_orchestrator(
+                "backup_object_orchestrator",
+                {"run_id": run_id, "object": o["name"], "since": o["since"], "until": plan["until"]},
+                f"{context.instance_id}:{o['name']}"))
+        if not pending:
+            break
+        yield context.task_any(pending)
+        still = []
+        for task in pending:
+            if task.is_completed:
+                results.append(task.result)
+            else:
+                still.append(task)
+        pending = still
+        if cancel.is_completed and not queue:
+            break
+        if cancel.is_completed:
+            queue = []
+        context.set_custom_status({"phase": "data", "run_id": run_id, "type": plan["type"],
+                                   "objects": total, "done": len(results)})
+        if len(results) - reported >= 25 or (not queue and not pending):
+            reported = len(results)
+            failed = sum(1 for r in results if r.get("status") != "ok")
+            yield context.call_activity("a_run_progress", {"run_id": run_id, "done": reported, "failed": failed,
+                                                           "phase": f"Backed up {reported} of {total} objects"})
 
     file_result = None
-    if plan["files"]:
-        context.set_custom_status({"phase": "files", "run_id": plan["run_id"]})
+    if cancel.is_completed:
+        plan["cancelled"] = True
+    elif plan["files"]:
+        context.set_custom_status({"phase": "files", "run_id": run_id})
+        yield context.call_activity("a_run_progress", {"run_id": run_id, "done": len(results),
+                                                       "failed": sum(1 for r in results if r.get("status") != "ok"),
+                                                       "phase": "Copying files and attachments"})
         file_result = yield context.call_sub_orchestrator(
             "backup_files_orchestrator",
-            {"run_id": plan["run_id"], "since": plan["files_since"], "until": plan["until"],
+            {"run_id": run_id, "since": plan["files_since"], "until": plan["until"],
              "parallel": plan.get("parallel_files", 4)}, f"{context.instance_id}:files")
 
     summary = yield context.call_activity_with_retry("a_finalize_backup", RETRY, {
@@ -199,9 +316,13 @@ def backup_object_flow(context: df.DurableOrchestrationContext):
     inp = context.get_input()
     try:
         result = yield from _backup_object_steps(context, inp)
-        return result
     except Exception as exc:  # one object failing must never stop the whole backup
-        return {"object": inp["object"], "status": "failed", "error": str(exc)[:1000]}
+        result = {"object": inp["object"], "status": "failed", "error": str(exc)[:1000]}
+    try:
+        yield context.call_activity("a_object_result", {"run_id": inp["run_id"], "result": result})
+    except Exception:
+        pass  # live status only; the final summary still records the result
+    return result
 
 
 def _backup_object_steps(context: df.DurableOrchestrationContext, inp: dict):
@@ -318,11 +439,21 @@ def restore_orchestrator(context: df.DurableOrchestrationContext):
 @app.activity_trigger(input_name="payload")
 def a_plan_backup(payload) -> dict:
     p = _in(payload)
-    svc = get_services()
-    plan = backup.plan_backup(svc, datetime.fromisoformat(p["now"]), p.get("request"))
-    plan["parallel"] = svc.settings.parallel_objects
-    plan["parallel_files"] = svc.settings.parallel_file_chunks
-    return plan
+    return backup.plan_backup(get_services(), datetime.fromisoformat(p["now"]), p.get("request"))
+
+
+@app.activity_trigger(input_name="payload")
+def a_object_result(payload) -> dict:
+    p = _in(payload)
+    backup.record_object_result(get_services(), p["run_id"], p["result"])
+    return {"ok": True}
+
+
+@app.activity_trigger(input_name="payload")
+def a_run_progress(payload) -> dict:
+    p = _in(payload)
+    backup.report_progress(get_services(), p["run_id"], p["done"], p["failed"], p["phase"])
+    return {"ok": True}
 
 
 @app.activity_trigger(input_name="payload")

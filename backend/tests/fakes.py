@@ -49,6 +49,10 @@ class FakeOrg:
         self.links: list[dict] = []
         self.bypass_calls: list[bool] = []
         self.jobs: dict[str, dict] = {}
+        self.runs: dict[str, dict] = {}       # Backup_Run__c by Run_Id__c
+        self.run_failures: list[dict] = []    # Backup_Run_Object__c rows
+        self.policy: dict | None = None       # Backup_Policy__c (None = not configured)
+        self.policy_objects: list[dict] = []  # Backup_Object__c
 
     # ------------------------------------------------------------- data
     def add(self, obj: str, **fields) -> str:
@@ -100,9 +104,18 @@ class FakeSalesforce:
 
     # query
     def query(self, soql, include_deleted=False):
+        soql = re.sub(r" ORDER BY .*$", "", soql)
         m = re.match(r"SELECT (.+?) FROM (\w+)(?: WHERE (.+))?$", soql)
         fields = [f.strip() for f in m.group(1).split(",")]
         obj, where = m.group(2), m.group(3) or ""
+        if obj == "Backup_Policy__c":
+            if self.org.policy is None:
+                raise RuntimeError("sObject type 'Backup_Policy__c' is not supported")
+            yield dict(self.org.policy)
+            return
+        if obj == "Backup_Object__c":
+            yield from (dict(r) for r in self.org.policy_objects)
+            return
         if obj == "ContentVersion":
             for cv in self.org.files.values():
                 yield {f: cv.get(f) for f in fields}
@@ -136,8 +149,18 @@ class FakeSalesforce:
             yield from self.query(f"SELECT {', '.join(fields)} FROM {sobject} WHERE {id_field} IN ({in_list})",
                                   include_deleted)
 
+    def request(self, method, path, json=None, **kwargs):
+        if path.startswith("sobjects/Backup_Run__c/Run_Id__c/"):
+            run_id = path.rsplit("/", 1)[1]
+            self.org.runs.setdefault(run_id, {}).update(json or {})
+            return None
+        raise AssertionError(f"unexpected request {method} {path}")
+
     # writes
     def insert_collection(self, sobject, records):
+        if sobject == "Backup_Run_Object__c":
+            self.org.run_failures.extend(records)
+            return [{"success": True, "id": new_id("a0R")} for _ in records]
         results = []
         for r in records:
             if sobject == "ContentDocumentLink":

@@ -19,6 +19,10 @@ def manifest(run_id: str) -> str:
     return f"data/{run_id}/manifest.json"
 
 
+def plan(run_id: str) -> str:
+    return f"data/{run_id}/plan.json"
+
+
 def schema(run_id: str, obj: str) -> str:
     return f"data/{run_id}/schema/{obj}.json"
 

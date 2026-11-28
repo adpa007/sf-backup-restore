@@ -3,7 +3,7 @@
   "Values": {
     "FUNCTIONS_WORKER_RUNTIME": "python",
     "AzureWebJobsStorage": "UseDevelopmentStorage=true",
-    "BACKUP_SCHEDULE": "0 30 20 * * *",
+    "BACKUP_SCHEDULE": "0 */15 * * * *",
     "SF_LOGIN_URL": "https://login.salesforce.com",
     "SF_CLIENT_ID": "<connected app consumer key>",
     "SF_USERNAME": "integration.user@yourorg.example",
