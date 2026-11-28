@@ -1,0 +1,15 @@
+.step-panel {
+    padding: var(--lwc-spacingMedium, 1rem);
+}
+.metric {
+    border: 1px solid var(--slds-g-color-border-base-1, #e5e5e5);
+    border-radius: 0.5rem;
+    padding: 0.75rem 1rem;
+}
+.metric-value {
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+.condition-row {
+    align-items: flex-end;
+}

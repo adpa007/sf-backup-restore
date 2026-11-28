@@ -1,0 +1,50 @@
+name: Deploy Azure
+
+# Needs repository secrets AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID (an Entra app with a
+# federated credential for this repo; see docs/setup.md) and the variable AZURE_RESOURCE_GROUP.
+on:
+  workflow_dispatch:
+    inputs:
+      infra:
+        description: Deploy the Bicep templates too
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ["backend/**"]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy infrastructure
+        if: ${{ inputs.infra }}
+        run: |
+          az deployment group create -g "${{ vars.AZURE_RESOURCE_GROUP }}" \
+            -f infra/main.bicep -p infra/main.bicepparam --name "sfbackup-${{ github.run_number }}"
+
+      - name: Find the function app
+        id: app
+        run: |
+          name=$(az functionapp list -g "${{ vars.AZURE_RESOURCE_GROUP }}" --query "[0].name" -o tsv)
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy function code
+        uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ steps.app.outputs.name }}
+          package: backend
+          sku: flexconsumption
+          remote-build: true

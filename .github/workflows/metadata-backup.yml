@@ -1,0 +1,58 @@
+name: Metadata backup
+
+# Retrieves the org's metadata every night and commits it to the "metadata-backup" branch,
+# so every configuration change is in Git history. Needs the same secrets as the Salesforce deploy.
+on:
+  schedule:
+    - cron: "15 21 * * *" # 21:15 UTC = 02:45 IST, after the data backup
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: metadata-backup
+
+jobs:
+  retrieve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Switch to the backup branch
+        run: |
+          if git ls-remote --exit-code --heads origin metadata-backup; then
+            git checkout metadata-backup
+          else
+            git checkout --orphan metadata-backup
+            git rm -rf --quiet .
+            printf '{\n  "packageDirectories": [{ "path": "metadata", "default": true }],\n  "sourceApiVersion": "64.0"\n}\n' > sfdx-project.json
+            printf '# Salesforce metadata backup\n\nWritten nightly by the Metadata backup workflow on main. Each commit is one day.\n' > README.md
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --global @salesforce/cli
+      - name: Sign in
+        run: |
+          echo "${{ secrets.SF_JWT_KEY }}" > /tmp/server.key
+          sf org login jwt --client-id "${{ secrets.SF_CLIENT_ID }}" --username "${{ secrets.SF_USERNAME }}" \
+            --jwt-key-file /tmp/server.key --instance-url "${{ vars.SF_LOGIN_URL || 'https://login.salesforce.com' }}" \
+            --alias backup-org
+          rm /tmp/server.key
+      - name: Retrieve everything
+        run: |
+          mkdir -p metadata manifest
+          sf project generate manifest --from-org backup-org --output-dir manifest --name package
+          sf project retrieve start --manifest manifest/package.xml --target-org backup-org --ignore-conflicts --wait 60
+      - name: Commit changes
+        run: |
+          git config user.name "metadata-backup"
+          git config user.email "metadata-backup@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No metadata changes today."
+          else
+            git commit -q -m "Metadata backup $(date -u +%Y-%m-%d)"
+            git push origin metadata-backup
+          fi

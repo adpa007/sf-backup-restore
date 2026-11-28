@@ -1,0 +1,38 @@
+name: Deploy Salesforce package
+
+# Needs secrets SF_CLIENT_ID, SF_USERNAME, SF_JWT_KEY (PEM private key) and variable SF_LOGIN_URL.
+on:
+  workflow_dispatch:
+    inputs:
+      validate_only:
+        description: Validate without deploying
+        type: boolean
+        default: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: salesforce
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --global @salesforce/cli
+      - name: Sign in
+        run: |
+          echo "${{ secrets.SF_JWT_KEY }}" > server.key
+          sf org login jwt --client-id "${{ secrets.SF_CLIENT_ID }}" --username "${{ secrets.SF_USERNAME }}" \
+            --jwt-key-file server.key --instance-url "${{ vars.SF_LOGIN_URL || 'https://login.salesforce.com' }}" \
+            --alias target
+          rm server.key
+      - name: Deploy
+        run: |
+          flags="--source-dir force-app --target-org target --test-level RunLocalTests --wait 30"
+          if [ "${{ inputs.validate_only }}" = "true" ]; then
+            sf project deploy validate $flags
+          else
+            sf project deploy start $flags
+          fi

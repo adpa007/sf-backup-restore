@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+# Functions
+backend/local.settings.json
+.python_packages/
+# Salesforce
+.sf/
+.sfdx/
+salesforce/.localdevserver/
+# Secrets
+*.key
+*.pem
+server.crt
+# Node / misc
+node_modules/
+.DS_Store

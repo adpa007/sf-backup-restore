@@ -1,0 +1,402 @@
+"""Azure Functions entry point: HTTP API, schedule, durable orchestrations and activities.
+
+Orchestrators only decide what happens next (they must stay deterministic); all I/O runs in activities,
+which are short and retried on failure.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+
+import azure.durable_functions as df
+import azure.functions as func
+
+from sfbackup import backup, restore
+from sfbackup.services import get_services
+
+app = df.DFApp(http_auth_level=func.AuthLevel.FUNCTION)
+log = logging.getLogger("sfbackup")
+
+RETRY = df.RetryOptions(first_retry_interval_in_milliseconds=10_000, max_number_of_attempts=4)
+
+
+def _in(payload):
+    return json.loads(payload) if isinstance(payload, str) else payload
+
+
+def _json(body, status: int = 200) -> func.HttpResponse:
+    return func.HttpResponse(json.dumps(body, default=str), status_code=status, mimetype="application/json")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+# =============================================================== schedule
+@app.timer_trigger(schedule="%BACKUP_SCHEDULE%", arg_name="timer", run_on_startup=False, use_monitor=True)
+@app.durable_client_input(client_name="client")
+async def scheduled_backup(timer: func.TimerRequest, client: df.DurableOrchestrationClient) -> None:
+    instance_id = f"backup-{_now():%Y%m%d}"
+    existing = await client.get_status(instance_id)
+    if existing and existing.runtime_status and existing.runtime_status.name in ("Running", "Pending"):
+        log.info("Backup %s is still running; skipping this trigger", instance_id)
+        return
+    await client.start_new("backup_orchestrator", instance_id, {"type": "AUTO"})
+
+
+# ===================================================================== API
+@app.route(route="health", methods=["GET"], auth_level=func.AuthLevel.ANONYMOUS)
+def health(req: func.HttpRequest) -> func.HttpResponse:
+    return _json({"status": "ok"})
+
+
+@app.route(route="backups", methods=["POST"])
+@app.durable_client_input(client_name="client")
+async def start_backup(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    body = req.get_json() if req.get_body() else {}
+    instance_id = await client.start_new("backup_orchestrator", None, {
+        "type": (body.get("type") or "AUTO").upper(), "objects": body.get("objects")})
+    return _json({"instanceId": instance_id}, 202)
+
+
+@app.route(route="snapshots", methods=["GET"])
+def list_snapshots(req: func.HttpRequest) -> func.HttpResponse:
+    svc = get_services()
+    limit = int(req.params.get("limit", "60"))
+    runs = backup.list_runs(svc, statuses=None)[-limit:]
+    return _json([{
+        "id": r["RowKey"], "type": r.get("type"), "status": r.get("status"), "until": r.get("until"),
+        "started": r.get("started"), "finished": r.get("finished"), "records": r.get("records", 0),
+        "objectsOk": r.get("objects_ok", 0), "objectsFailed": r.get("objects_failed", 0),
+        "filesCopied": r.get("files_copied", 0), "filesFailed": r.get("files_failed", 0),
+    } for r in reversed(runs)])
+
+
+@app.route(route="snapshots/{run_id}", methods=["GET"])
+def get_snapshot(req: func.HttpRequest) -> func.HttpResponse:
+    svc = get_services()
+    run_id = req.route_params["run_id"]
+    from sfbackup import paths
+    if not svc.target.exists(paths.manifest(run_id)):
+        return _json({"error": "Snapshot not found or still running"}, 404)
+    return _json(svc.target.get_json(paths.manifest(run_id)))
+
+
+@app.route(route="previews", methods=["POST"])
+@app.durable_client_input(client_name="client")
+async def start_preview(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    body = req.get_json()
+    try:
+        restore.validate_request(body)
+    except ValueError as exc:
+        return _json({"error": str(exc)}, 400)
+    instance_id = f"preview-{uuid.uuid4().hex[:20]}"
+    get_services().store.upsert("jobs", "job", instance_id, {"status": "Previewing", "request": body})
+    await client.start_new("preview_orchestrator", instance_id, body)
+    return _json({"previewId": instance_id}, 202)
+
+
+@app.route(route="previews/{job_id}", methods=["GET"])
+def get_preview(req: func.HttpRequest) -> func.HttpResponse:
+    svc = get_services()
+    job_id = req.route_params["job_id"]
+    job = svc.store.get("jobs", "job", job_id)
+    if not job:
+        return _json({"error": "Preview not found"}, 404)
+    result = {"previewId": job_id, "status": job.get("status"), "summary": job.get("summary"),
+              "error": job.get("error"), "message": job.get("message")}
+    if job.get("status") in ("Ready", "Running", "Completed", "Completed_With_Errors", "Failed") and job.get("summary"):
+        result["page"] = restore.preview_page(
+            svc, job_id, int(req.params.get("page", "1")), min(int(req.params.get("size", "50")), 500),
+            req.params.get("status"), req.params.get("object"))
+    return _json(result)
+
+
+@app.route(route="restores", methods=["POST"])
+@app.durable_client_input(client_name="client")
+async def start_restore(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    body = req.get_json()
+    preview_id = body.get("previewId")
+    job = get_services().store.get("jobs", "job", preview_id or "")
+    if not job or job.get("status") != "Ready":
+        return _json({"error": "Run a preview first; the restore uses the preview's record set"}, 409)
+    instance_id = await client.start_new("restore_orchestrator", f"restore-{preview_id}",
+                                         {"job_id": preview_id, "sf_job_id": body.get("sfJobId")})
+    return _json({"restoreId": instance_id}, 202)
+
+
+@app.route(route="instances/{instance_id}", methods=["GET"])
+@app.durable_client_input(client_name="client")
+async def get_instance(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    status = await client.get_status(req.route_params["instance_id"])
+    if not status or not status.runtime_status:
+        return _json({"error": "Not found"}, 404)
+    return _json({"status": status.runtime_status.name, "customStatus": status.custom_status,
+                  "output": status.output, "created": status.created_time, "updated": status.last_updated_time})
+
+
+@app.route(route="instances/{instance_id}/cancel", methods=["POST"])
+@app.durable_client_input(client_name="client")
+async def cancel_instance(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    instance_id = req.route_params["instance_id"]
+    await client.raise_event(instance_id, "cancel", {"by": "user"})
+    return _json({"cancelRequested": instance_id}, 202)
+
+
+# =========================================================== orchestrators
+@app.orchestration_trigger(context_name="context")
+def backup_orchestrator(context: df.DurableOrchestrationContext):
+    request = context.get_input() or {}
+    plan = yield context.call_activity_with_retry("a_plan_backup", RETRY,
+                                                   {"request": request, "now": context.current_utc_datetime.isoformat()})
+    context.set_custom_status({"phase": "data", "run_id": plan["run_id"], "type": plan["type"],
+                               "objects": len(plan["objects"]), "done": 0})
+    par = max(1, int(plan.get("parallel", 4)))
+    results = []
+    objects = plan["objects"]
+    for i in range(0, len(objects), par):
+        batch = objects[i:i + par]
+        tasks = [context.call_sub_orchestrator(
+            "backup_object_orchestrator",
+            {"run_id": plan["run_id"], "object": o["name"], "since": o["since"], "until": plan["until"]},
+            f"{context.instance_id}:{o['name']}") for o in batch]
+        results.extend((yield context.task_all(tasks)))
+        context.set_custom_status({"phase": "data", "run_id": plan["run_id"], "type": plan["type"],
+                                   "objects": len(objects), "done": len(results)})
+
+    file_result = None
+    if plan["files"]:
+        context.set_custom_status({"phase": "files", "run_id": plan["run_id"]})
+        file_result = yield context.call_sub_orchestrator(
+            "backup_files_orchestrator",
+            {"run_id": plan["run_id"], "since": plan["files_since"], "until": plan["until"],
+             "parallel": plan.get("parallel_files", 4)}, f"{context.instance_id}:files")
+
+    summary = yield context.call_activity_with_retry("a_finalize_backup", RETRY, {
+        "plan": plan, "results": results, "files": file_result, "now": context.current_utc_datetime.isoformat()})
+    context.set_custom_status({"phase": "done", **summary})
+    return summary
+
+
+@app.orchestration_trigger(context_name="context")
+def backup_object_orchestrator(context: df.DurableOrchestrationContext):
+    inp = context.get_input()
+    started = yield context.call_activity_with_retry("a_start_query", RETRY, inp)
+    if started.get("error"):
+        return {"object": inp["object"], "status": "failed", "error": started["error"]}
+    job_id = started["job_id"]
+
+    delay = 5
+    while True:
+        state = yield context.call_activity_with_retry("a_check_query", RETRY, job_id)
+        if state["state"] == "JobComplete":
+            break
+        if state["state"] in ("Failed", "Aborted"):
+            return {"object": inp["object"], "status": "failed", "error": state.get("error") or state["state"]}
+        yield context.create_timer(context.current_utc_datetime + timedelta(seconds=delay))
+        delay = min(delay * 2, 60)
+
+    locator, part, records = None, 1, 0
+    while True:
+        page = yield context.call_activity_with_retry("a_copy_page", RETRY, {
+            "run_id": inp["run_id"], "object": inp["object"], "job_id": job_id, "locator": locator, "part": part})
+        records += page["records"]
+        locator = page["next"]
+        if not locator:
+            break
+        part += 1
+    return {"object": inp["object"], "status": "ok", "records": records, "parts": part}
+
+
+@app.orchestration_trigger(context_name="context")
+def backup_files_orchestrator(context: df.DurableOrchestrationContext):
+    inp = context.get_input()
+    listing = yield context.call_activity_with_retry("a_list_files", RETRY, inp)
+    totals = {"items": listing["items"], "copied": 0, "skipped": 0, "failed": 0, "bytes": 0, "errors": []}
+    chunks = listing["chunks"]
+    par = max(1, int(inp.get("parallel", 4)))
+    for start in range(1, chunks + 1, par):
+        tasks = [context.call_activity_with_retry("a_copy_files_chunk", RETRY, {"run_id": inp["run_id"], "n": n})
+                 for n in range(start, min(start + par, chunks + 1))]
+        for r in (yield context.task_all(tasks)):
+            for k in ("copied", "skipped", "failed", "bytes"):
+                totals[k] += r[k]
+            totals["errors"].extend(r["errors"][: max(0, 50 - len(totals["errors"]))])
+    links = yield context.call_activity_with_retry("a_backup_links", RETRY, {"run_id": inp["run_id"], "chunks": chunks})
+    totals["links"] = links["links"]
+    return totals
+
+
+@app.orchestration_trigger(context_name="context")
+def preview_orchestrator(context: df.DurableOrchestrationContext):
+    req = context.get_input()
+    try:
+        summary = yield context.call_activity("a_preview", {"job_id": context.instance_id, "request": req})
+    except Exception as exc:
+        yield context.call_activity("a_job_failed", {"job_id": context.instance_id, "sf_job_id": req.get("sfJobId"),
+                                                    "error": str(exc)})
+        return {"status": "Failed", "error": str(exc)}
+    yield context.call_activity("a_preview_ready", {"job_id": context.instance_id, "sf_job_id": req.get("sfJobId"),
+                                                   "summary": summary})
+    return {"status": "Ready", "summary": summary}
+
+
+@app.orchestration_trigger(context_name="context")
+def restore_orchestrator(context: df.DurableOrchestrationContext):
+    inp = context.get_input()
+    job_id, sf_job_id = inp["job_id"], inp.get("sf_job_id")
+    plan = yield context.call_activity("a_restore_begin", {"job_id": job_id, "sf_job_id": sf_job_id})
+    chunk = int(plan.get("chunk", 2000))
+    total = sum(plan["counts"].values()) + plan["files"]
+    totals = {k: 0 for k in ("processed", "inserted", "undeleted", "updated", "skipped", "failed",
+                             "linked", "uploaded")}
+    done = 0
+    failed_reason = None
+    cancel = context.wait_for_external_event("cancel")
+
+    def add(stats):
+        for k, v in stats.items():
+            if k in totals and isinstance(v, int):
+                totals[k] += v
+
+    try:
+        steps = [("object", obj, off) for obj in plan["order"] for off in range(0, plan["counts"][obj], chunk)]
+        steps += [("files", None, off) for off in range(0, plan["files"], 200)]
+        for kind, obj, off in steps:
+            if cancel.is_completed:
+                failed_reason = "cancelled by user"
+                break
+            if kind == "object":
+                stats = yield context.call_activity_with_retry("a_restore_chunk", RETRY, {
+                    "job_id": job_id, "object": obj, "offset": off, "limit": chunk})
+            else:
+                stats = yield context.call_activity_with_retry("a_restore_files", RETRY, {
+                    "job_id": job_id, "offset": off, "limit": 200})
+            add(stats)
+            done += stats.get("processed", 0)
+            context.set_custom_status({"phase": kind, "object": obj, "done": done, "total": total, **totals})
+            yield context.call_activity("a_restore_progress", {"sf_job_id": sf_job_id, "done": done,
+                                                               "total": total, "totals": totals})
+    except Exception as exc:
+        failed_reason = str(exc)[:2000]
+
+    result = yield context.call_activity_with_retry("a_restore_end", RETRY, {
+        "job_id": job_id, "sf_job_id": sf_job_id, "totals": totals, "failed_reason": failed_reason})
+    return {**result, "totals": totals}
+
+
+# ============================================================== activities
+@app.activity_trigger(input_name="payload")
+def a_plan_backup(payload) -> dict:
+    p = _in(payload)
+    svc = get_services()
+    plan = backup.plan_backup(svc, datetime.fromisoformat(p["now"]), p.get("request"))
+    plan["parallel"] = svc.settings.parallel_objects
+    plan["parallel_files"] = svc.settings.parallel_file_chunks
+    return plan
+
+
+@app.activity_trigger(input_name="payload")
+def a_start_query(payload) -> dict:
+    p = _in(payload)
+    return backup.start_object_query(get_services(), p["run_id"], p["object"], p.get("since"), p["until"])
+
+
+@app.activity_trigger(input_name="payload")
+def a_check_query(payload) -> dict:
+    return backup.check_query(get_services(), _in(payload))
+
+
+@app.activity_trigger(input_name="payload")
+def a_copy_page(payload) -> dict:
+    p = _in(payload)
+    return backup.copy_query_page(get_services(), p["run_id"], p["object"], p["job_id"], p.get("locator"), p["part"])
+
+
+@app.activity_trigger(input_name="payload")
+def a_list_files(payload) -> dict:
+    p = _in(payload)
+    return backup.list_files(get_services(), p["run_id"], p.get("since"), p["until"])
+
+
+@app.activity_trigger(input_name="payload")
+def a_copy_files_chunk(payload) -> dict:
+    p = _in(payload)
+    return backup.copy_files_chunk(get_services(), p["run_id"], p["n"])
+
+
+@app.activity_trigger(input_name="payload")
+def a_backup_links(payload) -> dict:
+    p = _in(payload)
+    return backup.backup_links(get_services(), p["run_id"], p["chunks"])
+
+
+@app.activity_trigger(input_name="payload")
+def a_finalize_backup(payload) -> dict:
+    p = _in(payload)
+    return backup.finalize_backup(get_services(), p["plan"], p["results"], p.get("files"),
+                                  datetime.fromisoformat(p["now"]))
+
+
+@app.activity_trigger(input_name="payload")
+def a_preview(payload) -> dict:
+    p = _in(payload)
+    svc = get_services()
+    restore.update_sf_job(svc, p["request"].get("sfJobId"), {"Status__c": "Previewing"})
+    return restore.preview(svc, p["job_id"], p["request"])
+
+
+@app.activity_trigger(input_name="payload")
+def a_preview_ready(payload) -> dict:
+    p = _in(payload)
+    summary = p["summary"]
+    restore.update_sf_job(get_services(), p.get("sf_job_id"), {
+        "Status__c": "Ready", "Records_Total__c": summary.get("records", 0),
+        "Summary_JSON__c": json.dumps(summary)[:131000], "Preview_Instance_Id__c": p["job_id"]})
+    return {"ok": True}
+
+
+@app.activity_trigger(input_name="payload")
+def a_job_failed(payload) -> dict:
+    p = _in(payload)
+    svc = get_services()
+    svc.store.upsert("jobs", "job", p["job_id"], {"status": "Failed", "error": p["error"][:30000]})
+    restore.update_sf_job(svc, p.get("sf_job_id"), {"Status__c": "Failed", "Message__c": p["error"][:32000]})
+    return {"ok": True}
+
+
+@app.activity_trigger(input_name="payload")
+def a_restore_begin(payload) -> dict:
+    p = _in(payload)
+    svc = get_services()
+    plan = restore.restore_begin(svc, p["job_id"], p.get("sf_job_id"))
+    plan["chunk"] = svc.settings.restore_chunk_size
+    return plan
+
+
+@app.activity_trigger(input_name="payload")
+def a_restore_chunk(payload) -> dict:
+    p = _in(payload)
+    return restore.restore_object_chunk(get_services(), p["job_id"], p["object"], p["offset"], p["limit"])
+
+
+@app.activity_trigger(input_name="payload")
+def a_restore_files(payload) -> dict:
+    p = _in(payload)
+    return restore.restore_files_chunk(get_services(), p["job_id"], p["offset"], p["limit"])
+
+
+@app.activity_trigger(input_name="payload")
+def a_restore_progress(payload) -> dict:
+    p = _in(payload)
+    restore.restore_progress(get_services(), p.get("sf_job_id"), p["done"], p["total"], p["totals"])
+    return {"ok": True}
+
+
+@app.activity_trigger(input_name="payload")
+def a_restore_end(payload) -> dict:
+    p = _in(payload)
+    return restore.restore_end(get_services(), p["job_id"], p.get("sf_job_id"), p["totals"], p.get("failed_reason"))

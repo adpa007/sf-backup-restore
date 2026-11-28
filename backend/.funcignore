@@ -1,0 +1,9 @@
+.git*
+.venv
+tests
+__pycache__
+*.pyc
+local.settings*.json
+requirements-dev.txt
+.pytest_cache
+.ruff_cache

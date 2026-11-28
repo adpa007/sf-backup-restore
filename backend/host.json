@@ -1,0 +1,22 @@
+{
+  "version": "2.0",
+  "functionTimeout": "00:30:00",
+  "logging": {
+    "applicationInsights": {
+      "samplingSettings": { "isEnabled": true, "excludedTypes": "Request;Exception" }
+    },
+    "logLevel": { "default": "Information", "Host.Triggers.DurableTask": "Warning" }
+  },
+  "extensions": {
+    "durableTask": {
+      "hubName": "SfBackupHub",
+      "maxConcurrentActivityFunctions": 8,
+      "maxConcurrentOrchestratorFunctions": 8
+    },
+    "http": { "routePrefix": "api" }
+  },
+  "extensionBundle": {
+    "id": "Microsoft.Azure.Functions.ExtensionBundle",
+    "version": "[4.*, 5.0.0)"
+  }
+}
