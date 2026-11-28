@@ -20,7 +20,13 @@ $AUTH_URL
    That's expected. Copy that page's full address from the address bar, paste it below and press Enter.
    (What you paste isn't shown.)
 MSG
-read -r -s -p "> " BACK; echo
+# Drop any keystrokes already waiting, then ask until something with a code is pasted.
+while read -r -t 0.2 -n 10000 _discard; do :; done 2>/dev/null || true
+BACK=""
+until [[ "$BACK" == *"code="* ]]; do
+  read -r -s -p "> " BACK; echo
+  [[ "$BACK" == *"code="* ]] || echo "That doesn't look like the localhost address (it should contain code=). Try again."
+done
 CODE=$(python3 -c 'import sys,urllib.parse as u; print(u.parse_qs(u.urlparse(sys.argv[1].strip()).query)["code"][0])' "$BACK")
 unset BACK
 TOKEN_JSON=$(curl -s -X POST "$LOGIN_URL/services/oauth2/token" -d grant_type=authorization_code -d client_id=PlatformCLI \
