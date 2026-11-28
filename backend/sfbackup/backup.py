@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from . import paths
@@ -65,14 +66,23 @@ def plan_backup(svc: Services, now: datetime, request: dict | None = None) -> di
         names = sorted(o["name"] for o in svc.sf.describe_global()
                        if is_backup_candidate(o) and s.is_object_selected(o["name"]))
 
-    objects, skipped = [], []
-    for name in names:
+    def describe_one(name: str):
         try:
             sch = object_schema(svc.sf.describe(name))
         except Exception as exc:  # object removed or not accessible to the integration user
-            skipped.append({"name": name, "error": str(exc)[:500]})
-            continue
+            return name, None, str(exc)[:500]
         svc.target.put_json(paths.schema(run_id, name), sch)
+        return name, sch, None
+
+    # Describing hundreds of objects one by one is slow; do it with a small thread pool.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        described = list(pool.map(describe_one, names))
+
+    objects, skipped = [], []
+    for name, sch, error in described:
+        if sch is None:
+            skipped.append({"name": name, "error": error})
+            continue
         since = None
         if run_type == "INCREMENTAL" and sch["watermark"]:
             wm = svc.store.get("watermarks", "obj", name)
