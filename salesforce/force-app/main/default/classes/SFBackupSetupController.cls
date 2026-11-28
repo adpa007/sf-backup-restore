@@ -17,17 +17,17 @@ public with sharing class SFBackupSetupController {
     // ------------------------------------------------------------------ status
     @AuraEnabled
     public static Map<String, Object> getStatus() {
-        String url;
+        String calloutUrl;
         try {
-            url = connector.getCalloutUrl(NAMED_CREDENTIAL);
+            calloutUrl = connector.getCalloutUrl(NAMED_CREDENTIAL);
         } catch (Exception e) {
-            url = null;
+            calloutUrl = null;
         }
-        Boolean connected = String.isNotBlank(url) && !url.contains(PLACEHOLDER_HOST);
+        Boolean connected = String.isNotBlank(calloutUrl) && !calloutUrl.contains(PLACEHOLDER_HOST);
         return new Map<String, Object>{
-            'myDomainUrl' => URL.getOrgDomainUrl().toExternalForm(),
+            'myDomainUrl' => System.URL.getOrgDomainUrl().toExternalForm(),
             'userName' => UserInfo.getUserName(),
-            'functionUrl' => connected ? url : null,
+            'functionUrl' => connected ? calloutUrl : null,
             'connected' => connected,
             'deployToAzureUrl' => DEPLOY_TO_AZURE_URL,
             'appManagerUrl' => '/lightning/setup/ManageExternalClientApplication/home',
@@ -38,12 +38,12 @@ public with sharing class SFBackupSetupController {
     // ------------------------------------------------------------- connection
     @AuraEnabled
     public static Map<String, Object> saveConnection(String functionUrl, String functionKey) {
-        String url = normalizeUrl(functionUrl);
+        String endpoint = normalizeUrl(functionUrl);
         if (String.isBlank(functionKey) || functionKey.trim().length() < 20) {
             throw error('Paste the function key: Azure portal > your Function App > App keys > default.');
         }
         try {
-            connector.setCalloutUrl(NAMED_CREDENTIAL, EXTERNAL_CREDENTIAL, url);
+            connector.setCalloutUrl(NAMED_CREDENTIAL, EXTERNAL_CREDENTIAL, endpoint);
             connector.setKey(EXTERNAL_CREDENTIAL, PRINCIPAL, functionKey.trim());
         } catch (Exception e) {
             throw error('Could not save the connection: ' + e.getMessage()
@@ -72,16 +72,16 @@ public with sharing class SFBackupSetupController {
     // ---------------------------------------------------------------- helpers
     @TestVisible
     private static String normalizeUrl(String value) {
-        String url = value == null ? '' : value.trim().removeEnd('/');
-        if (url.startsWith('http://')) {
-            url = 'https://' + url.removeStart('http://');
-        } else if (!url.startsWith('https://')) {
-            url = 'https://' + url;
+        String endpoint = value == null ? '' : value.trim().removeEnd('/');
+        if (endpoint.startsWith('http://')) {
+            endpoint = 'https://' + endpoint.removeStart('http://');
+        } else if (!endpoint.startsWith('https://')) {
+            endpoint = 'https://' + endpoint;
         }
-        if (!Pattern.matches('https://[A-Za-z0-9.-]+\\.azurewebsites\\.net', url)) {
+        if (!Pattern.matches('https://[A-Za-z0-9.-]+\\.azurewebsites\\.net', endpoint)) {
             throw error('That doesn\'t look like a Function App URL. It should look like https://sfbackup-func-abc123.azurewebsites.net');
         }
-        return url;
+        return endpoint;
     }
 
     @TestVisible
@@ -105,7 +105,7 @@ public with sharing class SFBackupSetupController {
     // ----------------------------------------------------- Connect API seam
     public interface Connector {
         String getCalloutUrl(String namedCredential);
-        void setCalloutUrl(String namedCredential, String externalCredential, String url);
+        void setCalloutUrl(String namedCredential, String externalCredential, String endpoint);
         void setKey(String externalCredential, String principal, String key);
     }
 
@@ -114,13 +114,13 @@ public with sharing class SFBackupSetupController {
             return ConnectApi.NamedCredentials.getNamedCredential(namedCredential).calloutUrl;
         }
 
-        public void setCalloutUrl(String namedCredential, String externalCredential, String url) {
+        public void setCalloutUrl(String namedCredential, String externalCredential, String endpoint) {
             ConnectApi.NamedCredential current = ConnectApi.NamedCredentials.getNamedCredential(namedCredential);
             ConnectApi.NamedCredentialInput input = new ConnectApi.NamedCredentialInput();
             input.developerName = namedCredential;
             input.masterLabel = current.masterLabel;
             input.type = ConnectApi.NamedCredentialType.SecuredEndpoint;
-            input.calloutUrl = url;
+            input.calloutUrl = endpoint;
             ConnectApi.ExternalCredentialInput ext = new ConnectApi.ExternalCredentialInput();
             ext.developerName = externalCredential;
             input.externalCredentials = new List<ConnectApi.ExternalCredentialInput>{ ext };
