@@ -28,7 +28,8 @@ else
 fi
 rm -f "$KEYFILE"
 
-B="https://$(az functionapp show -g "$RG" -n "$APP" --query defaultHostName -o tsv)/api"
+# az functionapp show returns nulls on Flex Consumption, so read the site resource directly
+B="https://$(az resource show -g "$RG" -n "$APP" --resource-type Microsoft.Web/sites --query properties.defaultHostName -o tsv)/api"
 K=$(az functionapp keys list -g "$RG" -n "$APP" --query functionKeys.default -o tsv)
 export APP RG B K
 cd "$HOME/sf-backup-restore"
