@@ -129,17 +129,13 @@ BODY=$(mktemp)
 jq -n --arg k "$FKEY" '{externalCredential:"SFBackup_Azure", principalName:"FunctionKey", principalType:"NamedPrincipal",
   credentials:{Key:{value:$k, encrypted:true}}}' > "$BODY"
 API=$(jq -r '.result.apiVersion // "64.0"' <<<"$ORG_JSON")
-TOKEN=$(sf org display -o "$SF_ALIAS" --verbose --json | jq -r .result.accessToken)
-CRED_URL="$INSTANCE_URL/services/data/v$API/named-credentials/credential"
-code=$(curl -s -o /tmp/cred.out -w '%{http_code}' -X POST "$CRED_URL" -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" --data @"$BODY")
-if [[ "$code" != 2* ]]; then  # already set once: update it instead
-  code=$(curl -s -o /tmp/cred.out -w '%{http_code}' -X PUT "$CRED_URL" -H "Authorization: Bearer $TOKEN" \
-    -H "Content-Type: application/json" --data @"$BODY")
-fi
-unset TOKEN
-if [[ "$code" != 2* ]]; then echo "Could not set the external credential (HTTP $code): $(cat /tmp/cred.out)"; exit 1; fi
-rm -f /tmp/cred.out
+CRED_PATH="/services/data/v$API/named-credentials/credential"
+set_cred() {  # $1 = POST (create) or PUT (update); prints nothing secret
+  sf api request rest "$CRED_PATH" -X "$1" -b "$BODY" -H "Content-Type: application/json" -o "$SF_ALIAS" 2>/dev/null
+}
+RESULT=$(set_cred POST || true)
+if grep -q '"errorCode"' <<<"$RESULT"; then RESULT=$(set_cred PUT || true); fi
+if grep -q '"errorCode"' <<<"$RESULT"; then echo "Could not set the external credential: $RESULT"; exit 1; fi
 rm -f "$BODY"; unset FKEY
 echo "Function key stored in the SFBackup_Azure external credential."
 
