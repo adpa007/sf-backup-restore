@@ -43,6 +43,15 @@ fi
 CONSUMER_KEY=$(cat "$STATE_DIR/consumer_key")
 echo "Certificate and consumer key ready (kept in $STATE_DIR)."
 
+if [[ "${RESUME_AT_SALESFORCE:-}" == "1" ]]; then
+step "Resuming: reading the existing Azure deployment"
+OUT=$(az deployment group show -g "$RG" -n sfbackup --query properties.outputs -o json)
+APP=$(jq -r .functionAppName.value <<<"$OUT")
+APP_URL=$(jq -r .functionAppUrl.value <<<"$OUT")
+VAULT=$(jq -r .keyVaultName.value <<<"$OUT")
+echo "Function app: $APP ($APP_URL)"
+WORK=$(mktemp -d)
+else
 step "3/9 Connected app in Salesforce"
 WORK=$(mktemp -d)
 mkdir -p "$WORK/force-app/main/default/connectedApps"
@@ -93,6 +102,8 @@ step "6/9 Publish the function code"
 command -v func >/dev/null || npm install --global azure-functions-core-tools@4 --unsafe-perm true >/dev/null
 (cd backend && func azure functionapp publish "$APP" --python)
 az functionapp restart -g "$RG" -n "$APP" -o none
+
+fi
 
 step "7/9 Salesforce package"
 rm -rf "$WORK" && WORK=$(mktemp -d)

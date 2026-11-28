@@ -92,7 +92,7 @@
         <allowDelete>false</allowDelete>
         <allowEdit>true</allowEdit>
         <allowRead>true</allowRead>
-        <modifyAllRecords>true</modifyAllRecords>
+        <modifyAllRecords>false</modifyAllRecords>
         <object>Restore_Job__c</object>
         <viewAllRecords>true</viewAllRecords>
     </objectPermissions>
