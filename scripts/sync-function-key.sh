@@ -10,7 +10,10 @@ APP=${APP:-$(az functionapp list -g "$RG" --query "[0].name" -o tsv)}
 API=$(sf org display -o "$SF_ALIAS" --json | jq -r '.result.apiVersion // "64.0"')
 CRED_PATH="/services/data/v$API/named-credentials/credential"
 BODY=$(mktemp); chmod 600 "$BODY"
-jq -n --arg k "$(az functionapp keys list -g "$RG" -n "$APP" --query functionKeys.default -o tsv)" \
+FKEY=$(az functionapp keys list -g "$RG" -n "$APP" --query functionKeys.default -o tsv | tr -d '\r\n ')
+[ ${#FKEY} -ge 20 ] || { echo "Could not read the function key from $APP (got ${#FKEY} characters)"; exit 1; }
+echo "Read a ${#FKEY}-character key from $APP"
+jq -n --arg k "$FKEY" \
   '{externalCredential:"SFBackup_Azure", principalName:"FunctionKey", principalType:"NamedPrincipal",
     credentials:{Key:{value:$k, encrypted:true}}}' > "$BODY"
 set_cred() { sf api request rest "$CRED_PATH" -X "$1" -b "$(cat "$BODY")" -H "Content-Type: application/json" -o "$SF_ALIAS" 2>/dev/null; }
