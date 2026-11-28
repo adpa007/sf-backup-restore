@@ -138,6 +138,7 @@ private class SFBackupConsoleControllerTest {
     static void serviceErrorsReachTheUser() {
         System.runAs(SFBackupTestUtil.adminUser()) {
             Test.setMock(HttpCalloutMock.class, new ServiceMock());
+            Test.startTest(); // starts a fresh transaction after the test user was created
             try {
                 SFBackupApi.send('GET', 'fail', null);
                 Assert.fail('Expected an exception');

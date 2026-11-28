@@ -58,7 +58,7 @@ public with sharing class SFBackupConsoleController {
     public static Object getPreview(Id jobId, Integer page, String status, String objectName) {
         Restore_Job__c job = loadJob(jobId);
         if (String.isBlank(job.Preview_Instance_Id__c)) {
-            throw new AuraHandledException('This job has no preview yet.');
+            throw error('This job has no preview yet.');
         }
         String path = 'previews/' + job.Preview_Instance_Id__c + '?size=50&page=' + (page == null ? 1 : page);
         if (String.isNotBlank(status)) {
@@ -74,7 +74,7 @@ public with sharing class SFBackupConsoleController {
     public static Restore_Job__c startRestore(Id jobId) {
         Restore_Job__c job = loadJob(jobId);
         if (job.Status__c != 'Ready') {
-            throw new AuraHandledException('Run a preview and wait until it is ready before restoring.');
+            throw error('Run a preview and wait until it is ready before restoring.');
         }
         Map<String, Object> res = (Map<String, Object>) call('POST', 'restores', new Map<String, Object>{
             'previewId' => job.Preview_Instance_Id__c,
@@ -90,7 +90,7 @@ public with sharing class SFBackupConsoleController {
     public static void cancelRestore(Id jobId) {
         Restore_Job__c job = loadJob(jobId);
         if (String.isBlank(job.Restore_Instance_Id__c)) {
-            throw new AuraHandledException('This restore has not started.');
+            throw error('This restore has not started.');
         }
         call('POST', 'instances/' + job.Restore_Instance_Id__c + '/cancel', null);
     }
@@ -157,18 +157,25 @@ public with sharing class SFBackupConsoleController {
         }
     }
 
+    /** AuraHandledException hides its message unless it is set explicitly. */
+    private static AuraHandledException error(String message) {
+        AuraHandledException ex = new AuraHandledException(message);
+        ex.setMessage(message);
+        return ex;
+    }
+
     private static Map<String, Object> parse(String requestJson) {
         try {
             return (Map<String, Object>) JSON.deserializeUntyped(requestJson);
         } catch (Exception e) {
-            throw new AuraHandledException('The restore request is not valid JSON.');
+            throw error('The restore request is not valid JSON.');
         }
     }
 
     private static Schema.DescribeSObjectResult describe(String objectName) {
         Schema.SObjectType t = Schema.getGlobalDescribe().get(objectName);
         if (t == null) {
-            throw new AuraHandledException('Unknown object: ' + objectName);
+            throw error('Unknown object: ' + objectName);
         }
         return t.getDescribe();
     }
@@ -184,7 +191,7 @@ public with sharing class SFBackupConsoleController {
             WITH USER_MODE
         ];
         if (jobs.isEmpty()) {
-            throw new AuraHandledException('Restore job not found.');
+            throw error('Restore job not found.');
         }
         return jobs[0];
     }
