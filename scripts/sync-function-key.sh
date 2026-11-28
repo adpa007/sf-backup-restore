@@ -20,4 +20,4 @@ rm -f "$BODY"
 if grep -q '"errorCode"' <<<"$RESULT"; then
   echo "Could not update the credential: $(jq -r '.[0].message? // .' <<<"$RESULT" 2>/dev/null | head -c 300)"; exit 1
 fi
-echo "Function key copied into Salesforce (SFBackup_Azure)."
+echo "Function key copied into Salesforce (SFBackup_Azure): $(jq -c '{revision: .credentials.Key.revision}' <<<"$RESULT" 2>/dev/null || echo "$RESULT" | head -c 200)"
