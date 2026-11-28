@@ -47,9 +47,14 @@ def object_schema(describe: dict) -> dict[str, Any]:
     }
 
 
+# Objects Salesforce won't run an unfiltered Bulk query on ("Implementation restriction"): they always fail.
+BULK_RESTRICTED = {"ActionableListMember", "IdeaComment", "Vote"}
+
+
 def is_backup_candidate(global_entry: dict) -> bool:
     return bool(global_entry.get("queryable") and global_entry.get("retrieveable", True)
-                and global_entry.get("replicateable") and not global_entry.get("deprecatedAndHidden"))
+                and global_entry.get("replicateable") and not global_entry.get("deprecatedAndHidden")
+                and global_entry.get("name") not in BULK_RESTRICTED)
 
 
 def build_soql(schema: dict, since: str | None, until: str) -> str:

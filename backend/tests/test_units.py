@@ -104,3 +104,10 @@ def test_client_credentials_and_jwt_sign_in():
 def test_unresolved_key_vault_reference_counts_as_unset(monkeypatch):
     monkeypatch.setenv("SF_CLIENT_SECRET", "@Microsoft.KeyVault(VaultName=v;SecretName=sf-client-secret)")
     assert Settings.from_env().sf_client_secret == ""
+
+
+def test_bulk_restricted_objects_are_not_candidates():
+    from sfbackup.schema import is_backup_candidate
+    base = {"queryable": True, "replicateable": True}
+    assert is_backup_candidate({**base, "name": "Account"})
+    assert not is_backup_candidate({**base, "name": "IdeaComment"})
