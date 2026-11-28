@@ -40,7 +40,9 @@
                                     required></lightning-combobox>
                             </div>
                             <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3">
-                                <lightning-combobox label="Object" placeholder="Choose an object" options={objectOptions}
+                                <lightning-input type="search" label="Find an object" value={objectSearch} onchange={handleObjectSearch}
+                                    disabled={noSnapshotChosen} placeholder="Type part of a name, e.g. Contact"></lightning-input>
+                                <lightning-combobox label="Object" placeholder={objectPlaceholder} options={objectOptions}
                                     value={form.object} onchange={handleObjectChange} disabled={noSnapshotChosen}
                                     required></lightning-combobox>
                             </div>

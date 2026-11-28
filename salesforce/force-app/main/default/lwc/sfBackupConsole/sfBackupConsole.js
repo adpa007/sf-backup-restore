@@ -177,8 +177,19 @@ export default class SfBackupConsole extends LightningElement {
             .filter((s) => s.status === 'Completed' || s.status === 'Partial')
             .map((s) => ({ label: `${s.when} (${s.type.toLowerCase()})`, value: s.id }));
     }
+    objectSearch = '';
+
     get objectOptions() {
-        return this.manifestObjects.map((o) => ({ label: o, value: o }));
+        const term = this.objectSearch.toLowerCase();
+        const keep = (o) => !term || o.toLowerCase().includes(term) || o === this.form.object;
+        return this.manifestObjects.filter(keep).slice(0, 200).map((o) => ({ label: o, value: o }));
+    }
+    get objectPlaceholder() {
+        const n = this.objectOptions.length;
+        return this.objectSearch ? `${n} match${n === 1 ? '' : 'es'}${n === 200 ? ' (first 200)' : ''}` : 'Choose an object';
+    }
+    handleObjectSearch(event) {
+        this.objectSearch = event.detail.value || '';
     }
     get noSnapshotChosen() {
         return !this.form.snapshot;
